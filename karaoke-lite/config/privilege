@@ -1,0 +1,8 @@
+{
+    "defaults":
+    {
+        "run-as": "package"
+    },
+    "username": "karaoke-lite",
+    "groupname": "karaoke-lite"
+}

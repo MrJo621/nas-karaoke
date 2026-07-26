@@ -1,0 +1,15 @@
+{
+  "data-share": {
+    "shares": [
+      {
+        "name": "karaoke-lite"
+      },
+      {
+        "name": "karaoke-lite/data"
+      },
+      {
+        "name": "karaoke-lite/media"
+      }
+    ]
+  }
+}

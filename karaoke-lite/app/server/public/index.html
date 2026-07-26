@@ -1,0 +1,501 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>家庭KTV轻量后台</title>
+  <style>
+    :root {
+      --bg: #090b12;
+      --panel: #111827;
+      --panel2: #172033;
+      --line: rgba(255,255,255,.1);
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --red: #f43f5e;
+      --red2: #be123c;
+      --cyan: #22d3ee;
+      --green: #34d399;
+      --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background:
+        radial-gradient(circle at 20% 10%, rgba(244,63,94,.18), transparent 28%),
+        radial-gradient(circle at 80% 0%, rgba(34,211,238,.12), transparent 26%),
+        var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    button, input, select { font: inherit; }
+    .hidden { display: none !important; }
+    .login {
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+    }
+    .login-card {
+      width: min(440px, 100%);
+      padding: 28px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: rgba(17,24,39,.92);
+      box-shadow: 0 24px 80px rgba(0,0,0,.35);
+    }
+    h1, h2, h3 { margin: 0; }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+    .logo {
+      width: 42px;
+      height: 42px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, var(--red), #fb7185 50%, var(--cyan));
+      box-shadow: 0 0 28px rgba(244,63,94,.35);
+    }
+    .sub { color: var(--muted); font-size: 14px; margin-top: 4px; }
+    .field { margin-top: 14px; }
+    label { display: block; color: var(--muted); font-size: 13px; margin-bottom: 7px; }
+    input, select {
+      width: 100%;
+      border: 1px solid rgba(148,163,184,.35);
+      border-radius: 8px;
+      outline: none;
+      background: rgba(15,23,42,.9);
+      color: var(--text);
+      padding: 11px 12px;
+    }
+    input:focus {
+      border-color: rgba(244,63,94,.9);
+      box-shadow: 0 0 0 3px rgba(244,63,94,.14);
+    }
+    .btn {
+      border: 1px solid rgba(255,255,255,.12);
+      border-radius: 8px;
+      background: #243047;
+      color: var(--text);
+      padding: 10px 14px;
+      cursor: pointer;
+    }
+    .btn:hover { filter: brightness(1.08); }
+    .primary {
+      background: linear-gradient(135deg, var(--red), var(--red2));
+      border-color: rgba(255,255,255,.08);
+    }
+    .ghost { background: transparent; }
+    .app {
+      display: grid;
+      grid-template-columns: 232px 1fr;
+      min-height: 100vh;
+    }
+    aside {
+      border-right: 1px solid var(--line);
+      background: rgba(15,23,42,.86);
+      padding: 20px 16px;
+    }
+    nav { display: grid; gap: 8px; margin-top: 24px; }
+    nav button {
+      text-align: left;
+      width: 100%;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      background: transparent;
+      color: #cbd5e1;
+      padding: 12px;
+      cursor: pointer;
+    }
+    nav button.on {
+      color: #fff;
+      background: rgba(244,63,94,.18);
+      border-color: rgba(244,63,94,.38);
+    }
+    main { padding: 22px; overflow: auto; }
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      margin-bottom: 18px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(140px, 1fr));
+      gap: 14px;
+      margin-bottom: 14px;
+    }
+    .card {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: rgba(17,24,39,.82);
+      padding: 16px;
+    }
+    .stat .value { font-size: 30px; font-weight: 800; margin-top: 8px; }
+    .stat .name { color: var(--muted); font-size: 13px; }
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .toolbar input { max-width: 340px; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      overflow: hidden;
+      border-radius: 8px;
+    }
+    th, td {
+      border-bottom: 1px solid rgba(255,255,255,.08);
+      padding: 11px 10px;
+      text-align: left;
+      font-size: 14px;
+      vertical-align: middle;
+    }
+    th { color: #bae6fd; background: rgba(34,211,238,.08); font-weight: 700; }
+    td { color: #e2e8f0; }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      border-radius: 999px;
+      padding: 3px 9px;
+      font-size: 12px;
+      background: rgba(148,163,184,.18);
+      color: #cbd5e1;
+    }
+    .ok { background: rgba(52,211,153,.16); color: #86efac; }
+    .bad { background: rgba(245,158,11,.16); color: #fbbf24; }
+    .path {
+      max-width: 320px;
+      color: var(--muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .toast {
+      position: fixed;
+      left: 50%;
+      top: 18px;
+      transform: translateX(-50%);
+      background: rgba(15,23,42,.96);
+      border: 1px solid rgba(244,63,94,.5);
+      border-radius: 8px;
+      padding: 10px 14px;
+      box-shadow: 0 18px 42px rgba(0,0,0,.28);
+      opacity: 0;
+      pointer-events: none;
+      transition: .18s;
+      z-index: 20;
+    }
+    .toast.show { opacity: 1; }
+    .two {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    @media (max-width: 980px) {
+      .app { grid-template-columns: 1fr; }
+      aside { position: sticky; top: 0; z-index: 5; }
+      nav { grid-template-columns: repeat(3, 1fr); }
+      .grid, .two { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div id="toast" class="toast"></div>
+
+  <section id="loginPage" class="login">
+    <div class="login-card">
+      <div class="brand">
+        <div class="logo"></div>
+        <div>
+          <h1>家庭KTV轻量后台</h1>
+          <div class="sub">飞牛 NAS / SQLite / 安卓 TV 兼容接口</div>
+        </div>
+      </div>
+      <div class="field">
+        <label>账号</label>
+        <input id="loginUser" value="admin" autocomplete="username">
+      </div>
+      <div class="field">
+        <label>密码</label>
+        <input id="loginPass" value="admin123" type="password" autocomplete="current-password">
+      </div>
+      <button class="btn primary" style="width:100%;margin-top:18px" onclick="login()">登录</button>
+      <div class="sub" style="margin-top:14px">默认管理员：admin / admin123，首次进入后建议新增账号并修改默认密码。</div>
+    </div>
+  </section>
+
+  <section id="appPage" class="app hidden">
+    <aside>
+      <div class="brand">
+        <div class="logo"></div>
+        <div>
+          <h2>家庭KTV</h2>
+          <div class="sub" id="userInfo">未登录</div>
+        </div>
+      </div>
+      <nav>
+        <button id="tabDashboard" class="on" onclick="showTab('dashboard')">首页统计</button>
+        <button id="tabSongs" onclick="showTab('songs')">歌单管理</button>
+        <button id="tabLogs" onclick="showTab('logs')">点歌记录</button>
+        <button id="tabUsers" onclick="showTab('users')">用户管理</button>
+        <button onclick="logout()">退出登录</button>
+      </nav>
+    </aside>
+
+    <main>
+      <div class="topbar">
+        <div>
+          <h1 id="pageTitle">首页统计</h1>
+          <div class="sub" id="mediaDirText">媒体目录：-</div>
+        </div>
+        <button class="btn primary" onclick="scan()">扫描媒体目录</button>
+      </div>
+
+      <section id="dashboardPage">
+        <div class="grid">
+          <div class="card stat"><div class="name">歌曲总数</div><div id="songCount" class="value">0</div></div>
+          <div class="card stat"><div class="name">可点歌曲</div><div id="readySongCount" class="value">0</div></div>
+          <div class="card stat"><div class="name">累计点歌</div><div id="playCount" class="value">0</div></div>
+          <div class="card stat"><div class="name">队列歌曲</div><div id="queueCount" class="value">0</div></div>
+          <div class="card stat"><div class="name">用户数量</div><div id="userCount" class="value">0</div></div>
+        </div>
+        <div class="two">
+          <div class="card">
+            <h3>媒体目录</h3>
+            <div class="sub" style="margin:8px 0 12px">容器内默认目录是 /media，对应飞牛应用共享目录 karaoke-lite/media。</div>
+            <div class="toolbar">
+              <input id="mediaDirInput" placeholder="/media">
+              <button class="btn" onclick="saveSettings()">保存</button>
+            </div>
+          </div>
+          <div class="card">
+            <h3>文件命名规则</h3>
+            <div class="sub" style="line-height:1.9;margin-top:8px">
+              歌名-歌手-mv.mp4<br>
+              歌名-歌手-伴奏.mp3<br>
+              歌名-歌手-人声.mp3
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="songsPage" class="hidden">
+        <div class="card">
+          <div class="toolbar">
+            <input id="songSearch" placeholder="搜索歌名 / 歌手">
+            <button class="btn" onclick="loadSongs()">搜索</button>
+          </div>
+          <div id="songsTable"></div>
+        </div>
+      </section>
+
+      <section id="logsPage" class="hidden">
+        <div class="card">
+          <div id="logsTable"></div>
+        </div>
+      </section>
+
+      <section id="usersPage" class="hidden">
+        <div class="two">
+          <div class="card">
+            <h3>新增用户</h3>
+            <div class="field"><label>账号</label><input id="newUsername" placeholder="username"></div>
+            <div class="field"><label>密码</label><input id="newPassword" type="password" placeholder="至少6位"></div>
+            <div class="field">
+              <label>角色</label>
+              <select id="newRole"><option value="USER">普通用户</option><option value="ADMIN">管理员</option></select>
+            </div>
+            <button class="btn primary" style="margin-top:14px" onclick="createUser()">创建用户</button>
+          </div>
+          <div class="card">
+            <h3>用户列表</h3>
+            <div id="usersTable" style="margin-top:12px"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </section>
+
+  <script>
+    let token = localStorage.karaokeLiteToken || '';
+    let currentTab = 'dashboard';
+    const BASE_PATH = location.pathname === '/app/karaoke-lite' || location.pathname.startsWith('/app/karaoke-lite/')
+      ? '/app/karaoke-lite'
+      : '';
+    const $ = id => document.getElementById(id);
+
+    function toast(text) {
+      $('toast').textContent = text;
+      $('toast').classList.add('show');
+      setTimeout(() => $('toast').classList.remove('show'), 1800);
+    }
+
+    async function api(url, options = {}) {
+      options.headers = Object.assign({'Content-Type': 'application/json'}, options.headers || {});
+      if (token) options.headers.Authorization = 'Bearer ' + token;
+      const res = await fetch(BASE_PATH + url, options);
+      const json = await res.json();
+      if (!res.ok || (json.code && json.code !== 200)) throw new Error(json.msg || '请求失败');
+      return json;
+    }
+
+    async function login() {
+      try {
+        const json = await api('/login', {
+          method: 'POST',
+          body: JSON.stringify({username: $('loginUser').value, password: $('loginPass').value})
+        });
+        token = json.token;
+        localStorage.karaokeLiteToken = token;
+        await boot();
+      } catch (e) {
+        toast(e.message);
+      }
+    }
+
+    function logout() {
+      localStorage.removeItem('karaokeLiteToken');
+      token = '';
+      $('loginPage').classList.remove('hidden');
+      $('appPage').classList.add('hidden');
+    }
+
+    async function boot() {
+      try {
+        const me = await api('/api/me');
+        $('userInfo').textContent = me.data.username + ' / ' + me.data.role;
+        $('loginPage').classList.add('hidden');
+        $('appPage').classList.remove('hidden');
+        await Promise.all([loadStats(), loadSongs(), loadLogs(), loadUsers()]);
+      } catch (e) {
+        logout();
+      }
+    }
+
+    function showTab(name) {
+      currentTab = name;
+      ['dashboard', 'songs', 'logs', 'users'].forEach(tab => {
+        $(tab + 'Page').classList.toggle('hidden', tab !== name);
+        $('tab' + tab[0].toUpperCase() + tab.slice(1)).classList.toggle('on', tab === name);
+      });
+      $('pageTitle').textContent = {dashboard:'首页统计', songs:'歌单管理', logs:'点歌记录', users:'用户管理'}[name];
+      if (name === 'dashboard') loadStats();
+      if (name === 'songs') loadSongs();
+      if (name === 'logs') loadLogs();
+      if (name === 'users') loadUsers();
+    }
+
+    async function loadStats() {
+      const json = await api('/api/stats');
+      const d = json.data;
+      ['songCount','readySongCount','playCount','queueCount','userCount'].forEach(k => $(k).textContent = d[k]);
+      $('mediaDirText').textContent = '媒体目录：' + d.mediaDir;
+      $('mediaDirInput').value = d.mediaDir;
+    }
+
+    async function saveSettings() {
+      try {
+        await api('/api/settings', {method: 'POST', body: JSON.stringify({mediaDir: $('mediaDirInput').value})});
+        toast('已保存');
+        loadStats();
+      } catch (e) {
+        toast(e.message);
+      }
+    }
+
+    async function scan() {
+      try {
+        toast('正在扫描，请稍等');
+        const json = await api('/api/scan', {method: 'POST', body: '{}'});
+        toast(json.msg || '扫描完成');
+        await Promise.all([loadStats(), loadSongs()]);
+      } catch (e) {
+        toast(e.message);
+      }
+    }
+
+    function statusBadge(row) {
+      return row.status === 1 ? '<span class="badge ok">完整</span>' : '<span class="badge bad">缺文件</span>';
+    }
+
+    async function loadSongs() {
+      const q = encodeURIComponent(($('songSearch') && $('songSearch').value) || '');
+      const json = await api('/api/songs?search=' + q);
+      const rows = json.data || [];
+      $('songsTable').innerHTML = table(['状态','歌名','歌手','MV','伴奏','人声'], rows.map(row => [
+        statusBadge(row),
+        escapeHtml(row.song_title),
+        escapeHtml(row.singer_name),
+        pathCell(row.video_path),
+        pathCell(row.accompaniment_path),
+        pathCell(row.vocals_path)
+      ]));
+    }
+
+    async function loadLogs() {
+      const json = await api('/api/logs');
+      const rows = json.data || [];
+      $('logsTable').innerHTML = table(['时间','用户','设备','歌曲','歌手'], rows.map(row => [
+        escapeHtml(row.create_time || ''),
+        escapeHtml(row.username || '-'),
+        escapeHtml(row.device_id || '-'),
+        escapeHtml(row.song_title || '-'),
+        escapeHtml(row.singer_name || '-')
+      ]));
+    }
+
+    async function loadUsers() {
+      try {
+        const json = await api('/api/users');
+        const rows = json.data || [];
+        $('usersTable').innerHTML = table(['账号','角色','状态','创建时间'], rows.map(row => [
+          escapeHtml(row.username),
+          row.role === 'ADMIN' ? '<span class="badge ok">管理员</span>' : '<span class="badge">普通用户</span>',
+          row.enabled ? '<span class="badge ok">启用</span>' : '<span class="badge bad">停用</span>',
+          escapeHtml(row.create_time || '')
+        ]));
+      } catch (e) {
+        $('usersTable').innerHTML = '<div class="sub">当前账号无用户管理权限</div>';
+      }
+    }
+
+    async function createUser() {
+      try {
+        await api('/api/users/create', {
+          method: 'POST',
+          body: JSON.stringify({username: $('newUsername').value, password: $('newPassword').value, role: $('newRole').value})
+        });
+        toast('用户已创建');
+        $('newUsername').value = '';
+        $('newPassword').value = '';
+        loadUsers();
+      } catch (e) {
+        toast(e.message);
+      }
+    }
+
+    function table(headers, rows) {
+      if (!rows.length) return '<div class="sub" style="padding:24px;text-align:center">暂无数据</div>';
+      return '<table><thead><tr>' + headers.map(h => '<th>' + h + '</th>').join('') + '</tr></thead><tbody>' +
+        rows.map(row => '<tr>' + row.map(v => '<td>' + v + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
+    }
+
+    function pathCell(value) {
+      return value ? '<div class="path" title="' + escapeHtml(value) + '">' + escapeHtml(value) + '</div>' : '<span class="badge bad">缺失</span>';
+    }
+
+    function escapeHtml(value) {
+      return String(value == null ? '' : value).replace(/[&<>"']/g, s => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
+    }
+
+    if (token) boot();
+  </script>
+</body>
+</html>

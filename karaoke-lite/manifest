@@ -1,0 +1,13 @@
+appname               = karaoke-lite
+version               = 1.0.0
+display_name          = 家庭KTV轻量后台
+desc                  = 面向飞牛 NAS 的家庭 KTV 轻量管理后台，支持扫描本地 MV/伴奏/人声文件并兼容安卓 TV 点歌接口。
+platform              = all
+source                = thirdparty
+maintainer            = MrJo621
+distributor           = MrJo621
+install_dep_apps      = nodejs_v22
+os_min_version        = 1.1.3100
+ctl_stop              = true
+desktop_uidir         = ui
+desktop_applaunchname = karaoke-lite.main
