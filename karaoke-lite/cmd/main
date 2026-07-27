@@ -3,36 +3,15 @@
 LOG_FILE="${TRIM_PKGVAR}/info.log"
 PID_FILE="${TRIM_PKGVAR}/app.pid"
 APP_DIR="${TRIM_APPDEST}/server"
-SOCKET_PATH="${TRIM_APPDEST}/app.sock"
-GATEWAY_PREFIX="/app/karaoke-lite"
-NODE_BIN="${TRIM_APPDEST}/bin/node"
-NODE_DEP_BIN="/var/apps/nodejs_v22/target/bin/node"
-export PATH="/var/apps/nodejs_v22/target/bin:${PATH}"
+PORT="${TRIM_SERVICE_PORT:-18081}"
+export PATH="/var/apps/python312/target/bin:/usr/local/bin:/usr/bin:/bin:${PATH}"
 
-if [ ! -x "${NODE_BIN}" ]; then
-    if [ -x "${NODE_DEP_BIN}" ]; then
-        NODE_BIN="${NODE_DEP_BIN}"
-    else
-        NODE_BIN="node"
-    fi
-fi
+PYTHON_BIN="$(command -v python3 || command -v python || true)"
 
-DATA_ROOT="${TRIM_DATA_SHARE_PATHS%%:*}"
-if [ -z "${DATA_ROOT}" ]; then
-    DATA_ROOT="${TRIM_PKGVAR}"
-fi
-
-MEDIA_ROOT="/var/apps/karaoke-lite/shares/karaoke-lite/media"
-if [ -n "${TRIM_DATA_SHARE_PATHS}" ]; then
-    IFS=':' read -ra SHARE_PATHS <<< "${TRIM_DATA_SHARE_PATHS}"
-    for share_path in "${SHARE_PATHS[@]}"; do
-        case "${share_path}" in
-            */karaoke-lite/media|*/media)
-                MEDIA_ROOT="${share_path}"
-                ;;
-        esac
-    done
-fi
+IFS=':' read -r SHARE_ROOT SHARE_DATA SHARE_MEDIA SHARE_EXTRA <<< "${TRIM_DATA_SHARE_PATHS:-}"
+MEDIA_ROOT="${SHARE_MEDIA:-/var/apps/karaoke-lite/shares/karaoke-lite/media}"
+PENDING_DIR="${MEDIA_ROOT}/pending"
+PARSED_DIR="${MEDIA_ROOT}/parsed"
 
 log_msg() {
     mkdir -p "$(dirname "${LOG_FILE}")"
@@ -59,26 +38,41 @@ start_process() {
     if status; then
         return 0
     fi
-    mkdir -p "${DATA_ROOT}/data" "${MEDIA_ROOT}"
-    rm -f "${SOCKET_PATH}"
-    log_msg "Starting karaoke-lite node server..."
+    if [ -z "${PYTHON_BIN}" ]; then
+        log_msg "python3 runtime not found"
+        [ -n "${TRIM_TEMP_LOGFILE:-}" ] && echo "未找到 Python 运行时，请确认依赖 python312 已安装后重试。" > "${TRIM_TEMP_LOGFILE}"
+        return 1
+    fi
+    if [ ! -d "${APP_DIR}" ] || [ ! -f "${APP_DIR}/server.py" ]; then
+        log_msg "server directory missing: ${APP_DIR}"
+        [ -n "${TRIM_TEMP_LOGFILE:-}" ] && echo "应用文件缺失：${APP_DIR}/server.py" > "${TRIM_TEMP_LOGFILE}"
+        return 1
+    fi
+    mkdir -p "${TRIM_PKGVAR}/data" "${PENDING_DIR}" "${PARSED_DIR}"
+    log_msg "Starting karaoke-lite python server on port ${PORT}, python=$(${PYTHON_BIN} --version 2>&1), media=${MEDIA_ROOT}"
     (
         cd "${APP_DIR}" || exit 1
-        DATA_DIR="${DATA_ROOT}/data" \
-        MEDIA_DIR="${MEDIA_ROOT}" \
-        GATEWAY_PREFIX="${GATEWAY_PREFIX}" \
-        SOCKET_PATH="${SOCKET_PATH}" \
-        NODE_OPTIONS="${NODE_OPTIONS:+${NODE_OPTIONS} }--experimental-sqlite" \
-        ALLOW_REGISTER=true \
-        SCAN_ON_STARTUP=true \
-        "${NODE_BIN}" "${APP_DIR}/server.js"
+        export PORT="${PORT}"
+        export DATA_DIR="${TRIM_PKGVAR}/data"
+        export MEDIA_DIR="${MEDIA_ROOT}"
+        export PENDING_DIR="${PENDING_DIR}"
+        export PARSED_DIR="${PARSED_DIR}"
+        export ALLOW_REGISTER="true"
+        export SCAN_ON_STARTUP="true"
+        exec "${PYTHON_BIN}" "${APP_DIR}/server.py"
     ) >> "${LOG_FILE}" 2>&1 &
     printf "%s" "$!" > "${PID_FILE}"
+    sleep 1
+    if ! status; then
+        log_msg "karaoke-lite failed to stay running, check ${LOG_FILE}"
+        [ -n "${TRIM_TEMP_LOGFILE:-}" ] && echo "应用启动失败，请查看日志：${LOG_FILE}" > "${TRIM_TEMP_LOGFILE}"
+        return 1
+    fi
     return 0
 }
 
 stop_process() {
-    log_msg "Stopping karaoke-lite node server..."
+    log_msg "Stopping karaoke-lite python server..."
     if [ -r "${PID_FILE}" ]; then
         pid=$(head -n 1 "${PID_FILE}" | tr -d '[:space:]')
         if check_process "${pid}"; then
@@ -94,7 +88,6 @@ stop_process() {
         fi
         rm -f "${PID_FILE}"
     fi
-    rm -f "${SOCKET_PATH}"
     return 0
 }
 

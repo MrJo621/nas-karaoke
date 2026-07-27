@@ -30,6 +30,7 @@
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
     }
     button, input, select { font: inherit; }
+    input[type="checkbox"] { width: auto; }
     .hidden { display: none !important; }
     .login {
       min-height: 100vh;
@@ -125,7 +126,7 @@
     }
     .grid {
       display: grid;
-      grid-template-columns: repeat(5, minmax(140px, 1fr));
+      grid-template-columns: repeat(6, minmax(130px, 1fr));
       gap: 14px;
       margin-bottom: 14px;
     }
@@ -142,6 +143,7 @@
       align-items: center;
       gap: 10px;
       margin-bottom: 12px;
+      flex-wrap: wrap;
     }
     .toolbar input { max-width: 340px; }
     table {
@@ -198,16 +200,131 @@
       grid-template-columns: 1fr 1fr;
       gap: 14px;
     }
+    .stat-hero {
+      display: grid;
+      grid-template-columns: 1.5fr .85fr;
+      gap: 14px;
+      margin-bottom: 14px;
+    }
+    .rank-list { display: grid; gap: 10px; }
+    .rank-row {
+      display: grid;
+      grid-template-columns: 44px 1fr 86px;
+      align-items: center;
+      gap: 12px;
+      padding: 12px;
+      border: 1px solid rgba(255,255,255,.08);
+      border-radius: 8px;
+      background: linear-gradient(135deg, rgba(244,63,94,.11), rgba(34,211,238,.06));
+    }
+    .rank-no {
+      width: 34px;
+      height: 34px;
+      display: grid;
+      place-items: center;
+      border-radius: 8px;
+      color: #fff;
+      font-weight: 800;
+      background: rgba(148,163,184,.16);
+    }
+    .rank-row:nth-child(1) .rank-no { background: linear-gradient(135deg, #f43f5e, #f59e0b); }
+    .rank-row:nth-child(2) .rank-no { background: linear-gradient(135deg, #22d3ee, #2563eb); }
+    .rank-row:nth-child(3) .rank-no { background: linear-gradient(135deg, #34d399, #059669); }
+    .rank-title { font-weight: 800; color: #fff; }
+    .rank-meta { color: var(--muted); font-size: 13px; margin-top: 4px; }
+    .rank-count { text-align: right; font-size: 22px; font-weight: 900; color: #fb7185; }
+    .rank-bar {
+      grid-column: 2 / 4;
+      height: 8px;
+      border-radius: 999px;
+      overflow: hidden;
+      background: rgba(148,163,184,.14);
+    }
+    .rank-bar span {
+      display: block;
+      height: 100%;
+      border-radius: inherit;
+      background: linear-gradient(90deg, var(--red), #f59e0b, var(--cyan));
+    }
+    .metric-strip { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .metric-tile { padding: 14px; border-radius: 8px; background: rgba(15,23,42,.72); border: 1px solid rgba(255,255,255,.08); }
+    .metric-tile b { display: block; font-size: 24px; margin-top: 8px; }
+    .logbox {
+      max-height: 180px;
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      color: #cbd5e1;
+      background: rgba(2,6,23,.58);
+      border: 1px solid rgba(255,255,255,.08);
+      border-radius: 8px;
+      padding: 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.6;
+    }
+    .preview-mask {
+      position: fixed;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      padding: 22px;
+      background: rgba(2,6,23,.74);
+      z-index: 30;
+    }
+    .preview-dialog {
+      width: min(920px, 100%);
+      border: 1px solid rgba(255,255,255,.14);
+      border-radius: 8px;
+      background: rgba(15,23,42,.98);
+      box-shadow: 0 24px 80px rgba(0,0,0,.42);
+      padding: 16px;
+    }
+    .preview-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    .preview-body video, .preview-body audio { width: 100%; }
+    .preview-body video {
+      max-height: min(70vh, 620px);
+      border-radius: 8px;
+      background: #000;
+    }
+    .preview-body audio { margin-top: 8px; }
+    .actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .small {
+      padding: 6px 9px;
+      font-size: 12px;
+    }
     @media (max-width: 980px) {
       .app { grid-template-columns: 1fr; }
       aside { position: sticky; top: 0; z-index: 5; }
       nav { grid-template-columns: repeat(3, 1fr); }
-      .grid, .two { grid-template-columns: 1fr; }
+      .grid, .two, .stat-hero, .metric-strip { grid-template-columns: 1fr; }
     }
   </style>
 </head>
 <body>
   <div id="toast" class="toast"></div>
+  <div id="previewMask" class="preview-mask hidden" onclick="closePreview()">
+    <div class="preview-dialog" onclick="event.stopPropagation()">
+      <div class="preview-head">
+        <div>
+          <h3 id="previewTitle">试听</h3>
+          <div class="sub" id="previewSub">-</div>
+        </div>
+        <button class="btn small" onclick="closePreview()">关闭</button>
+      </div>
+      <div id="previewBody" class="preview-body"></div>
+    </div>
+  </div>
 
   <section id="loginPage" class="login">
     <div class="login-card">
@@ -237,13 +354,15 @@
         <div class="logo"></div>
         <div>
           <h2>家庭KTV</h2>
-          <div class="sub" id="userInfo">未登录</div>
         </div>
       </div>
       <nav>
         <button id="tabDashboard" class="on" onclick="showTab('dashboard')">首页统计</button>
         <button id="tabSongs" onclick="showTab('songs')">歌单管理</button>
+        <button id="tabParse" onclick="showTab('parse')">解析管理</button>
+        <button id="tabSingers" onclick="showTab('singers')">歌手管理</button>
         <button id="tabLogs" onclick="showTab('logs')">点歌记录</button>
+        <button id="tabConfig" onclick="showTab('config')">系统配置</button>
         <button id="tabUsers" onclick="showTab('users')">用户管理</button>
         <button onclick="logout()">退出登录</button>
       </nav>
@@ -253,9 +372,7 @@
       <div class="topbar">
         <div>
           <h1 id="pageTitle">首页统计</h1>
-          <div class="sub" id="mediaDirText">媒体目录：-</div>
         </div>
-        <button class="btn primary" onclick="scan()">扫描媒体目录</button>
       </div>
 
       <section id="dashboardPage">
@@ -264,24 +381,32 @@
           <div class="card stat"><div class="name">可点歌曲</div><div id="readySongCount" class="value">0</div></div>
           <div class="card stat"><div class="name">累计点歌</div><div id="playCount" class="value">0</div></div>
           <div class="card stat"><div class="name">队列歌曲</div><div id="queueCount" class="value">0</div></div>
+          <div class="card stat"><div class="name">解析任务</div><div id="parsePendingCount" class="value">0</div></div>
           <div class="card stat"><div class="name">用户数量</div><div id="userCount" class="value">0</div></div>
         </div>
-        <div class="two">
+        <div class="stat-hero">
           <div class="card">
-            <h3>媒体目录</h3>
-            <div class="sub" style="margin:8px 0 12px">容器内默认目录是 /media，对应飞牛应用共享目录 karaoke-lite/media。</div>
             <div class="toolbar">
-              <input id="mediaDirInput" placeholder="/media">
-              <button class="btn" onclick="saveSettings()">保存</button>
+              <h3 style="margin-right:auto">热门歌曲</h3>
+              <select id="statRange" style="max-width:150px" onchange="loadStatistics()">
+                <option value="all">全部时间</option>
+                <option value="7">最近7天</option>
+                <option value="30">最近30天</option>
+                <option value="90">最近90天</option>
+              </select>
+              <button class="btn" onclick="loadStatistics()">刷新</button>
             </div>
+            <div id="hotSongsRank" class="rank-list"></div>
           </div>
           <div class="card">
-            <h3>文件命名规则</h3>
-            <div class="sub" style="line-height:1.9;margin-top:8px">
-              歌名-歌手-mv.mp4<br>
-              歌名-歌手-伴奏.mp3<br>
-              歌名-歌手-人声.mp3
+            <h3>热度概览</h3>
+            <div class="metric-strip" style="margin-top:12px">
+              <div class="metric-tile"><span class="sub">区间点歌</span><b id="statTotalPlays">0</b></div>
+              <div class="metric-tile"><span class="sub">上榜歌曲</span><b id="statRankCount">0</b></div>
+              <div class="metric-tile"><span class="sub">最高热度</span><b id="statTopCount">0</b></div>
             </div>
+            <h3 style="margin-top:18px">热门歌手</h3>
+            <div id="hotSingersTable" style="margin-top:12px"></div>
           </div>
         </div>
       </section>
@@ -296,9 +421,137 @@
         </div>
       </section>
 
+      <section id="parsePage" class="hidden">
+        <div class="card">
+          <div class="toolbar">
+            <button class="btn" onclick="loadParseManage()">刷新</button>
+            <button class="btn primary" onclick="recognizeParsed()">识别已解析目录</button>
+            <button class="btn primary" onclick="controlParse('resume')">开始队列</button>
+            <button class="btn" onclick="controlParse('pause')">暂停队列</button>
+          </div>
+          <h3 style="margin:8px 0 12px">待解析 MV</h3>
+          <div id="pendingFilesTable"></div>
+          <h3 style="margin:18px 0 12px">解析队列</h3>
+          <div id="parseJobsTable"></div>
+        </div>
+      </section>
+
+      <section id="singersPage" class="hidden">
+        <div class="card">
+          <div class="toolbar">
+            <input id="newSingerName" placeholder="歌手名称">
+            <input id="newSingerAlias" placeholder="别名">
+            <select id="newSingerRegion"><option value="港台">港台</option><option value="内地">内地</option><option value="日韩">日韩</option><option value="欧美">欧美</option></select>
+            <select id="newSingerLanguage"><option value="国语">国语</option><option value="粤语">粤语</option><option value="英语">英语</option><option value="日语">日语</option><option value="韩语">韩语</option></select>
+            <select id="newSingerGender"><option value="男">男歌手</option><option value="女">女歌手</option><option value="组合">组合</option></select>
+            <button class="btn primary" onclick="saveSinger(0)">新增歌手</button>
+            <button class="btn" onclick="loadSingers()">刷新</button>
+          </div>
+          <div id="singersTable"></div>
+        </div>
+      </section>
+
       <section id="logsPage" class="hidden">
         <div class="card">
           <div id="logsTable"></div>
+        </div>
+      </section>
+
+      <section id="configPage" class="hidden">
+        <div class="two">
+          <div class="card">
+            <h3>媒体目录</h3>
+            <div class="sub" style="margin:8px 0 12px">待解析目录放原始 MV，已解析目录放生成后的 MV / 伴奏 / 人声。</div>
+            <div class="field">
+              <label>待解析目录</label>
+              <input id="pendingDirInput" placeholder="/media/pending">
+            </div>
+            <div class="field">
+              <label>已解析目录</label>
+              <input id="parsedDirInput" placeholder="/media/parsed">
+            </div>
+            <div class="actions" style="margin-top:14px">
+              <button class="btn" onclick="saveSettings()">保存目录</button>
+              <button class="btn primary" onclick="scan()">扫描目录</button>
+            </div>
+          </div>
+          <div class="card">
+            <h3>文件命名规则</h3>
+            <div class="sub" style="line-height:1.9;margin-top:8px">
+              歌名-歌手-mv.mp4<br>
+              歌名-歌手-伴奏.mp3<br>
+              歌名-歌手-人声.mp3<br>
+              原始 MV 先放入待解析目录，解析完成后成品写入已解析目录。
+            </div>
+          </div>
+          <div class="card">
+            <h3>解析配置</h3>
+            <div class="sub" id="parseConfigText" style="line-height:1.9;margin-top:8px">-</div>
+            <div class="field">
+              <label>ffmpeg 路径</label>
+              <input id="ffmpegBinInput" placeholder="ffmpeg">
+            </div>
+            <div class="field">
+              <label>分离引擎</label>
+              <select id="parseEngineInput">
+                <option value="auto">自动：命令优先，其次 Demucs</option>
+                <option value="demucs">只用 Demucs</option>
+                <option value="command">只用外部分离命令</option>
+                <option value="ffmpeg">ffmpeg轻量声道方案</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>加速优先级</label>
+              <select id="parseAcceleratorInput">
+                <option value="auto">自动：优先GPU，失败转CPU</option>
+                <option value="gpu">只尝试GPU</option>
+                <option value="cpu">只尝试CPU</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>轻量解析模式</label>
+              <select id="parseModeInput">
+                <option value="center">声道解析：生成伴奏和人声</option>
+                <option value="extract">只提取音轨为伴奏</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>GPU分离命令</label>
+              <input id="separatorGpuCmdInput" placeholder='优先执行，可用 {input} {accompaniment} {vocals} {accel}'>
+            </div>
+            <div class="field">
+              <label>CPU分离命令</label>
+              <input id="separatorCpuCmdInput" placeholder='GPU失败后执行，可用 {input} {accompaniment} {vocals}'>
+            </div>
+            <div class="field">
+              <label>外部分离命令</label>
+              <input id="separatorCmdInput" placeholder='例如: demucs ... "{input}" ...'>
+            </div>
+            <label style="margin-top:14px"><input id="autoParseOnScanInput" type="checkbox"> 扫描后自动加入解析任务</label>
+            <label style="margin-top:10px"><input id="allowFfmpegFallbackInput" type="checkbox"> 允许 ffmpeg 轻量兜底</label>
+            <div class="field">
+              <label>Demucs安装包</label>
+              <input id="demucsPipPackageInput" placeholder="demucs==4.0.1">
+            </div>
+            <div class="field">
+              <label>PyPI镜像</label>
+              <input id="pipIndexUrlInput" placeholder="https://pypi.tuna.tsinghua.edu.cn/simple">
+            </div>
+            <div class="field">
+              <label>pip额外参数</label>
+              <input id="pipExtraArgsInput" placeholder="例如: --trusted-host pypi.tuna.tsinghua.edu.cn">
+            </div>
+            <button class="btn" style="margin-top:14px" onclick="saveParseSettings()">保存解析配置</button>
+            <div style="margin-top:16px;border-top:1px solid rgba(255,255,255,.08);padding-top:14px">
+              <h3>分离器依赖</h3>
+              <div class="sub" id="separatorStatusText" style="line-height:1.9;margin-top:8px">-</div>
+              <div class="actions" style="margin-top:10px">
+                <button class="btn" onclick="loadSeparatorStatus()">检测分离器</button>
+                <button class="btn primary" onclick="installDemucs()">安装 Demucs</button>
+              </div>
+              <div id="separatorInstallLog" class="logbox hidden" style="margin-top:10px"></div>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -326,9 +579,7 @@
   <script>
     let token = localStorage.karaokeLiteToken || '';
     let currentTab = 'dashboard';
-    const BASE_PATH = location.pathname === '/app/karaoke-lite' || location.pathname.startsWith('/app/karaoke-lite/')
-      ? '/app/karaoke-lite'
-      : '';
+    let separatorStatusTimer = null;
     const $ = id => document.getElementById(id);
 
     function toast(text) {
@@ -340,7 +591,7 @@
     async function api(url, options = {}) {
       options.headers = Object.assign({'Content-Type': 'application/json'}, options.headers || {});
       if (token) options.headers.Authorization = 'Bearer ' + token;
-      const res = await fetch(BASE_PATH + url, options);
+      const res = await fetch(url, options);
       const json = await res.json();
       if (!res.ok || (json.code && json.code !== 200)) throw new Error(json.msg || '请求失败');
       return json;
@@ -369,11 +620,10 @@
 
     async function boot() {
       try {
-        const me = await api('/api/me');
-        $('userInfo').textContent = me.data.username + ' / ' + me.data.role;
+        await api('/api/me');
         $('loginPage').classList.add('hidden');
         $('appPage').classList.remove('hidden');
-        await Promise.all([loadStats(), loadSongs(), loadLogs(), loadUsers()]);
+        await Promise.all([loadStats(), loadStatistics(), loadSystemConfig(), loadSongs(), loadParseManage(), loadSingers(), loadLogs(), loadUsers()]);
       } catch (e) {
         logout();
       }
@@ -381,13 +631,19 @@
 
     function showTab(name) {
       currentTab = name;
-      ['dashboard', 'songs', 'logs', 'users'].forEach(tab => {
+      ['dashboard', 'songs', 'parse', 'singers', 'logs', 'config', 'users'].forEach(tab => {
         $(tab + 'Page').classList.toggle('hidden', tab !== name);
         $('tab' + tab[0].toUpperCase() + tab.slice(1)).classList.toggle('on', tab === name);
       });
-      $('pageTitle').textContent = {dashboard:'首页统计', songs:'歌单管理', logs:'点歌记录', users:'用户管理'}[name];
-      if (name === 'dashboard') loadStats();
+      $('pageTitle').textContent = {dashboard:'首页统计', config:'系统配置', songs:'歌单管理', parse:'解析管理', singers:'歌手管理', logs:'点歌记录', users:'用户管理'}[name];
+      if (name === 'dashboard') {
+        loadStats();
+        loadStatistics();
+      }
+      if (name === 'config') loadSystemConfig();
       if (name === 'songs') loadSongs();
+      if (name === 'parse') loadParseManage();
+      if (name === 'singers') loadSingers();
       if (name === 'logs') loadLogs();
       if (name === 'users') loadUsers();
     }
@@ -395,14 +651,159 @@
     async function loadStats() {
       const json = await api('/api/stats');
       const d = json.data;
-      ['songCount','readySongCount','playCount','queueCount','userCount'].forEach(k => $(k).textContent = d[k]);
-      $('mediaDirText').textContent = '媒体目录：' + d.mediaDir;
-      $('mediaDirInput').value = d.mediaDir;
+      ['songCount','readySongCount','playCount','queueCount','parsePendingCount','userCount'].forEach(k => $(k).textContent = d[k]);
+    }
+
+    async function loadSystemConfig() {
+      await loadParseConfig();
+    }
+
+    async function loadStatistics() {
+      try {
+        const range = encodeURIComponent(($('statRange') && $('statRange').value) || 'all');
+        const json = await api('/api/statistics/hot-songs?range=' + range + '&limit=30');
+        const d = json.data || {};
+        const rows = d.rows || [];
+        const singers = d.singers || [];
+        const maxCount = rows.reduce((max, row) => Math.max(max, Number(row.play_count || 0)), 0) || 1;
+        $('statTotalPlays').textContent = d.totalPlays || 0;
+        $('statRankCount').textContent = rows.length;
+        $('statTopCount').textContent = rows[0] ? rows[0].play_count : 0;
+        $('hotSongsRank').innerHTML = rows.length ? rows.map((row, index) => {
+          const count = Number(row.play_count || 0);
+          const percent = Math.max(6, Math.round(count * 100 / maxCount));
+          const meta = [row.singer_name || '-', row.region || '-', row.language || '-', row.gender || '-'].join(' / ');
+          return '<div class="rank-row">' +
+            '<div class="rank-no">' + (index + 1) + '</div>' +
+            '<div><div class="rank-title">' + escapeHtml(row.song_title || '-') + '</div><div class="rank-meta">' + escapeHtml(meta) + '</div></div>' +
+            '<div class="rank-count">' + escapeHtml(count) + '</div>' +
+            '<div class="rank-bar"><span style="width:' + percent + '%"></span></div>' +
+          '</div>';
+        }).join('') : '<div class="sub" style="padding:24px;text-align:center">暂无点歌数据</div>';
+        $('hotSingersTable').innerHTML = table(['歌手','地区','语种','性别','点歌次数'], singers.map(row => [
+          escapeHtml(row.singer_name || '-'),
+          escapeHtml(row.region || '-'),
+          escapeHtml(row.language || '-'),
+          escapeHtml(row.gender || '-'),
+          escapeHtml(row.play_count || 0)
+        ]));
+      } catch (e) {
+        if ($('hotSongsRank')) $('hotSongsRank').innerHTML = '<div class="sub" style="padding:24px;text-align:center">热门歌曲读取失败</div>';
+        toast(e.message);
+      }
+    }
+
+    async function loadParseConfig() {
+      try {
+        const json = await api('/api/settings');
+        const d = json.data;
+        const accelerators = (d.accelerators || []).map(item => item.name).join('、') || '未检测到';
+        $('parseConfigText').innerHTML =
+          '引擎：' + escapeHtml(d.parseEngine || '-') + '<br>' +
+          '轻量模式：' + escapeHtml(d.parseMode || '-') + '<br>' +
+          '队列：' + escapeHtml(d.parsePaused ? '暂停' : '运行') + '<br>' +
+          'ffmpeg：' + escapeHtml(d.ffmpegAvailable ? '可用' : '不可用') + '<br>' +
+          'Demucs：' + escapeHtml(d.demucsAvailable ? '可用' : '未安装') + '<br>' +
+          'GPU检测：' + escapeHtml(accelerators) + '<br>' +
+          '外部分离命令：' + escapeHtml(d.separatorConfigured ? '已配置' : '未配置') + '<br>' +
+          'ffmpeg兜底：' + escapeHtml(d.allowFfmpegFallback ? '允许' : '关闭');
+        $('pendingDirInput').value = d.pendingDir || '';
+        $('parsedDirInput').value = d.parsedDir || d.mediaDir || '';
+        $('ffmpegBinInput').value = d.ffmpegBin || 'ffmpeg';
+        $('parseEngineInput').value = d.parseEngine || 'auto';
+        $('parseModeInput').value = d.parseMode === 'extract' ? 'extract' : 'center';
+        $('parseAcceleratorInput').value = d.parseAccelerator || 'auto';
+        $('separatorGpuCmdInput').value = d.separatorGpuCmd || '';
+        $('separatorCpuCmdInput').value = d.separatorCpuCmd || '';
+        $('separatorCmdInput').value = d.separatorCmd || '';
+        $('autoParseOnScanInput').checked = d.autoParseOnScan !== false;
+        $('allowFfmpegFallbackInput').checked = d.allowFfmpegFallback === true;
+        $('demucsPipPackageInput').value = d.demucsPipPackage || 'demucs==4.0.1';
+        $('pipIndexUrlInput').value = d.pipIndexUrl || 'https://pypi.tuna.tsinghua.edu.cn/simple';
+        $('pipExtraArgsInput').value = d.pipExtraArgs || '';
+        loadSeparatorStatus(false);
+      } catch (e) {
+        $('parseConfigText').textContent = '-';
+      }
+    }
+
+    async function loadSeparatorStatus(showMessage = true) {
+      try {
+        const json = await api('/api/dependencies/separator');
+        const d = json.data || {};
+        const job = d.installJob || {};
+        const accelerators = (d.accelerators || []).map(item => item.name).join('、') || '未检测到';
+        $('separatorStatusText').innerHTML =
+          'Python：' + escapeHtml((d.pythonVersion || '-') + ' / ' + (d.pythonExecutable || '-')) + '<br>' +
+          'pip：' + escapeHtml(d.pipAvailable ? '可用' : '不可用') + '<br>' +
+          'ffmpeg：' + escapeHtml(d.ffmpegAvailable ? '可用' : '不可用') + '<br>' +
+          'Demucs：' + escapeHtml(d.demucsAvailable ? '已安装' : '未安装') + '<br>' +
+          '加速：' + escapeHtml(accelerators) + '<br>' +
+          '模型缓存：' + escapeHtml(d.torchHome || '-') + '<br>' +
+          '运行缓存：' + escapeHtml(d.cacheDir || '-') + '<br>' +
+          '安装包：' + escapeHtml(d.demucsPipPackage || '-') + '<br>' +
+          '镜像：' + escapeHtml(d.pipIndexUrl || '默认') + '<br>' +
+          '安装状态：' + escapeHtml(job.message || job.status || '-');
+        const log = job.log || '';
+        $('separatorInstallLog').classList.toggle('hidden', !log);
+        $('separatorInstallLog').textContent = log;
+        if (job.running) {
+          if (!separatorStatusTimer) separatorStatusTimer = setInterval(() => loadSeparatorStatus(false), 3000);
+        } else if (separatorStatusTimer) {
+          clearInterval(separatorStatusTimer);
+          separatorStatusTimer = null;
+        }
+        if (showMessage) toast('分离器状态已刷新');
+      } catch (e) {
+        if ($('separatorStatusText')) $('separatorStatusText').textContent = '分离器状态读取失败：' + e.message;
+      }
+    }
+
+    async function installDemucs() {
+      try {
+        const json = await api('/api/dependencies/demucs/install', {method: 'POST', body: '{}'});
+        toast(json.msg || '已开始安装 Demucs');
+        await loadSeparatorStatus(false);
+      } catch (e) {
+        toast(e.message);
+      }
+    }
+
+    async function saveParseSettings() {
+      try {
+        await api('/api/settings', {
+          method: 'POST',
+          body: JSON.stringify({
+            ffmpegBin: $('ffmpegBinInput').value,
+            parseEngine: $('parseEngineInput').value,
+            parseMode: $('parseModeInput').value,
+            parseAccelerator: $('parseAcceleratorInput').value,
+            separatorGpuCmd: $('separatorGpuCmdInput').value,
+            separatorCpuCmd: $('separatorCpuCmdInput').value,
+            separatorCmd: $('separatorCmdInput').value,
+            autoParseOnScan: $('autoParseOnScanInput').checked,
+            allowFfmpegFallback: $('allowFfmpegFallbackInput').checked,
+            demucsPipPackage: $('demucsPipPackageInput').value,
+            pipIndexUrl: $('pipIndexUrlInput').value,
+            pipExtraArgs: $('pipExtraArgsInput').value
+          })
+        });
+        toast('解析配置已保存');
+        loadParseConfig();
+      } catch (e) {
+        toast(e.message);
+      }
     }
 
     async function saveSettings() {
       try {
-        await api('/api/settings', {method: 'POST', body: JSON.stringify({mediaDir: $('mediaDirInput').value})});
+        await api('/api/settings', {
+          method: 'POST',
+          body: JSON.stringify({
+            pendingDir: $('pendingDirInput').value,
+            parsedDir: $('parsedDirInput').value
+          })
+        });
         toast('已保存');
         loadStats();
       } catch (e) {
@@ -415,7 +816,7 @@
         toast('正在扫描，请稍等');
         const json = await api('/api/scan', {method: 'POST', body: '{}'});
         toast(json.msg || '扫描完成');
-        await Promise.all([loadStats(), loadSongs()]);
+        await Promise.all([loadStats(), loadSongs(), loadParseManage()]);
       } catch (e) {
         toast(e.message);
       }
@@ -429,14 +830,142 @@
       const q = encodeURIComponent(($('songSearch') && $('songSearch').value) || '');
       const json = await api('/api/songs?search=' + q);
       const rows = json.data || [];
-      $('songsTable').innerHTML = table(['状态','歌名','歌手','MV','伴奏','人声'], rows.map(row => [
+      $('songsTable').innerHTML = table(['状态','歌名','歌手','MV','伴奏','人声','操作'], rows.map(row => [
         statusBadge(row),
-        escapeHtml(row.song_title),
-        escapeHtml(row.singer_name),
+        '<input id="songTitle' + row.id + '" value="' + escapeAttr(row.song_title) + '">',
+        '<input id="songSinger' + row.id + '" value="' + escapeAttr(row.singer_name) + '">',
         pathCell(row.video_path),
         pathCell(row.accompaniment_path),
-        pathCell(row.vocals_path)
+        pathCell(row.vocals_path),
+        '<div class="actions">' +
+          '<button class="btn small" onclick="saveSong(' + row.id + ')">保存</button>' +
+          previewButton(row, 'mv', '试看MV', row.video_path) +
+          previewButton(row, 'accompaniment', '试听伴奏', row.accompaniment_path) +
+          previewButton(row, 'vocals', '试听人声', row.vocals_path) +
+        '</div>'
       ]));
+    }
+
+    async function saveSong(songId) {
+      try {
+        await api('/api/songs/update', {
+          method: 'POST',
+          body: JSON.stringify({
+            id: songId,
+            songTitle: $('songTitle' + songId).value,
+            singerName: $('songSinger' + songId).value
+          })
+        });
+        toast('歌曲已保存');
+        await Promise.all([loadSongs(), loadSingers()]);
+      } catch (e) {
+        toast(e.message);
+      }
+    }
+
+    function previewButton(row, type, text, filePath) {
+      if (!filePath) return '<button class="btn small" disabled>' + escapeHtml(text) + '</button>';
+      const title = (row.song_title || '-') + ' - ' + (row.singer_name || '-');
+      return '<button class="btn small" onclick="openPreview(' + row.id + ',\'' + type + '\',\'' + escapeJs(text) + '\',\'' + escapeJs(title) + '\')">' + escapeHtml(text) + '</button>';
+    }
+
+    function openPreview(songId, type, label, title) {
+      const url = '/media/' + songId + '/' + type;
+      $('previewTitle').textContent = label || '试听';
+      $('previewSub').textContent = title || '-';
+      if (type === 'mv') {
+        $('previewBody').innerHTML = '<video src="' + escapeAttr(url) + '" controls autoplay playsinline></video>';
+      } else {
+        $('previewBody').innerHTML = '<audio src="' + escapeAttr(url) + '" controls autoplay></audio>';
+      }
+      $('previewMask').classList.remove('hidden');
+    }
+
+    function closePreview() {
+      $('previewBody').innerHTML = '';
+      $('previewMask').classList.add('hidden');
+    }
+
+    async function controlParse(action) {
+      try {
+        const json = await api('/api/parse/control', {
+          method: 'POST',
+          body: JSON.stringify({action})
+        });
+        toast(json.msg || '操作成功');
+        await Promise.all([loadStats(), loadParseManage()]);
+      } catch (e) {
+        toast(e.message);
+      }
+    }
+
+    async function loadParseManage() {
+      await Promise.all([loadPendingFiles(), loadParseJobs()]);
+    }
+
+    async function loadPendingFiles() {
+      try {
+        const json = await api('/api/pending/files');
+        const rows = json.data || [];
+        $('pendingFilesTable').innerHTML = table(['文件','歌名','歌手','是否解析','任务','操作'], rows.map(row => [
+          escapeHtml(row.fileName || ''),
+          escapeHtml(row.title || '-'),
+          escapeHtml(row.singerName || '-'),
+          row.parsed ? '<span class="badge ok">已解析</span>' : '<span class="badge bad">未解析</span>',
+          parseStatusBadge(row.jobStatus),
+          '<div class="actions">' +
+            '<button class="btn small" onclick="parseFile(' + JSON.stringify(row.filePath).replace(/"/g, '&quot;') + ', false)">解析</button>' +
+            '<button class="btn small" onclick="parseFile(' + JSON.stringify(row.filePath).replace(/"/g, '&quot;') + ', true)">重新解析覆盖</button>' +
+          '</div>'
+        ]));
+      } catch (e) {
+        if ($('pendingFilesTable')) $('pendingFilesTable').innerHTML = '<div class="sub">读取待解析目录失败</div>';
+      }
+    }
+
+    async function parseFile(filePath, force) {
+      try {
+        const json = await api('/api/parse/start', {
+          method: 'POST',
+          body: JSON.stringify({filePath, force})
+        });
+        toast(json.msg || '已加入解析任务');
+        await Promise.all([loadStats(), loadParseManage()]);
+      } catch (e) {
+        toast(e.message);
+      }
+    }
+
+    async function recognizeParsed() {
+      try {
+        const json = await api('/api/parsed/recognize', {method: 'POST', body: '{}'});
+        toast(json.msg || '识别完成');
+        await Promise.all([loadStats(), loadSongs(), loadSingers(), loadParseManage()]);
+      } catch (e) {
+        toast(e.message);
+      }
+    }
+
+    async function loadParseJobs() {
+      try {
+        const json = await api('/api/parse/jobs');
+        const rows = json.data || [];
+        $('parseJobsTable').innerHTML = table(['时间','歌曲','状态','进度','消息'], rows.map(row => [
+          escapeHtml(row.create_time || ''),
+          escapeHtml((row.song_title || '-') + ' - ' + (row.singer_name || '-')),
+          parseStatusBadge(row.status),
+          escapeHtml((row.progress || 0) + '%'),
+          escapeHtml(row.message || '-')
+        ]));
+      } catch (e) {
+        if ($('parseJobsTable')) $('parseJobsTable').innerHTML = '<div class="sub">当前账号无解析任务权限</div>';
+      }
+    }
+
+    function parseStatusBadge(status) {
+      const text = {pending:'等待', running:'运行中', success:'成功', failed:'失败'}[status] || status || '-';
+      const cls = status === 'success' ? 'ok' : (status === 'failed' ? 'bad' : '');
+      return '<span class="badge ' + cls + '">' + escapeHtml(text) + '</span>';
     }
 
     async function loadLogs() {
@@ -463,6 +992,55 @@
         ]));
       } catch (e) {
         $('usersTable').innerHTML = '<div class="sub">当前账号无用户管理权限</div>';
+      }
+    }
+
+    async function loadSingers() {
+      try {
+        const json = await api('/api/singers');
+        const rows = json.data || [];
+        $('singersTable').innerHTML = table(['歌手','别名','地区','语种','性别','备注','歌曲数','操作'], rows.map(row => [
+          '<input id="singerName' + row.id + '" value="' + escapeAttr(row.singer_name || '') + '">',
+          '<input id="singerAlias' + row.id + '" value="' + escapeAttr(row.alias || '') + '">',
+          selectCell('singerRegion' + row.id, ['港台','内地','日韩','欧美'], row.region || ''),
+          selectCell('singerLanguage' + row.id, ['国语','粤语','英语','日语','韩语'], row.language || ''),
+          selectCell('singerGender' + row.id, ['男','女','组合'], row.gender || ''),
+          '<input id="singerRemark' + row.id + '" value="' + escapeAttr(row.remark || '') + '">',
+          escapeHtml(row.song_count || 0),
+          '<button class="btn small" onclick="saveSinger(' + row.id + ')">保存</button>'
+        ]));
+      } catch (e) {
+        if ($('singersTable')) $('singersTable').innerHTML = '<div class="sub">当前账号无歌手管理权限</div>';
+      }
+    }
+
+    async function saveSinger(id) {
+      try {
+        const payload = id > 0 ? {
+          id,
+          singerName: $('singerName' + id).value,
+          alias: $('singerAlias' + id).value,
+          region: $('singerRegion' + id).value,
+          language: $('singerLanguage' + id).value,
+          gender: $('singerGender' + id).value,
+          remark: $('singerRemark' + id).value
+        } : {
+          singerName: $('newSingerName').value,
+          alias: $('newSingerAlias').value,
+          region: $('newSingerRegion').value,
+          language: $('newSingerLanguage').value,
+          gender: $('newSingerGender').value,
+          remark: ''
+        };
+        await api('/api/singers/save', {method: 'POST', body: JSON.stringify(payload)});
+        toast('歌手已保存');
+        if (id === 0) {
+          $('newSingerName').value = '';
+          $('newSingerAlias').value = '';
+        }
+        await Promise.all([loadSingers(), loadSongs()]);
+      } catch (e) {
+        toast(e.message);
       }
     }
 
@@ -493,6 +1071,24 @@
 
     function escapeHtml(value) {
       return String(value == null ? '' : value).replace(/[&<>"']/g, s => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
+    }
+
+    function escapeAttr(value) {
+      return escapeHtml(value).replace(/`/g, '&#96;');
+    }
+
+    function escapeJs(value) {
+      return String(value == null ? '' : value)
+        .replace(/\\/g, '\\\\')
+        .replace(/'/g, "\\'")
+        .replace(/\n/g, '\\n')
+        .replace(/\r/g, '');
+    }
+
+    function selectCell(id, options, value) {
+      return '<select id="' + id + '">' + options.map(opt =>
+        '<option value="' + escapeAttr(opt) + '"' + (opt === value ? ' selected' : '') + '>' + escapeHtml(opt) + '</option>'
+      ).join('') + '</select>';
     }
 
     if (token) boot();

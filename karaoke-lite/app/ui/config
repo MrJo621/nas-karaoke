@@ -1,14 +1,13 @@
 {
     ".url": {
-        "karaoke-lite.main": {
-            "title": "家庭KTV轻量后台",
+        "karaoke-lite.Application": {
+            "title": "{display_name}",
             "icon": "images/icon_{0}.png",
-            "type": "iframe",
-            "protocol": "",
-            "gatewayPrefix": "/app/karaoke-lite",
-            "gatewaySocket": "app.sock",
-            "url": "/app/karaoke-lite",
-            "allUsers": true
+            "type": "url",
+            "protocol": "http",
+            "port": "18081",
+            "url": "/",
+            "allUsers": false
         }
     }
 }
