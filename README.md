@@ -5,7 +5,8 @@
 项目目标很简单：把 NAS 当作家庭 KTV 媒体库和点歌后台。媒体文件放到指定目录后，系统可以扫描入库、识别歌名歌手、管理歌单、记录点歌数据，并提供兼容安卓 TV 客户端的接口。
 
 ## 功能特性
-
+![img.png](img.png)
+![img_1.png](img_1.png)
 - 飞牛 NAS 原生应用打包，依赖 `python312`，不需要 Docker。
 - SQLite 本地数据库，适合轻量部署和家庭局域网使用。
 - 支持注册、登录、管理员和普通用户角色。
@@ -245,7 +246,16 @@ karaoke-lite/app/server/public/index.html
 karaoke-lite/cmd/main
 karaoke-lite/manifest
 ```
+## 赞助 coffee
+ps:赞助可得群主十年研发功力传功
+![img_2.png](img_2.png)
 
-## 许可
+## 赞助名单：
+xxxx xxx元
 
-当前仓库暂未附带开源许可证。发布到 GitHub 前建议根据你的使用目标补充 `LICENSE` 文件。
+## 交流群
+![img_4.png](img_4.png)
+
+## 狗群主微信
+![img_3.png](img_3.png)
+
