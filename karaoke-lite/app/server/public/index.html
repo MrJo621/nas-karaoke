@@ -429,6 +429,21 @@
             <button class="btn primary" onclick="controlParse('resume')">开始队列</button>
             <button class="btn" onclick="controlParse('pause')">暂停队列</button>
           </div>
+          <div class="toolbar" style="margin:12px 0 16px;align-items:flex-end">
+            <div class="field" style="margin-top:0;max-width:180px">
+              <label>待解析 MV 分隔符</label>
+              <input id="pendingNameDelimiterInput" placeholder="-">
+            </div>
+            <div class="field" style="margin-top:0;max-width:280px">
+              <label>待解析 MV 命名顺序</label>
+              <select id="pendingNameOrderInput">
+                <option value="title_singer">歌名在前，例如：歌名-歌手</option>
+                <option value="singer_title">歌手在前，例如：歌手-歌名</option>
+              </select>
+            </div>
+            <button class="btn" onclick="saveNameRuleSettings()">保存识别规则</button>
+            <div class="sub" style="line-height:1.8">仅用于待解析 MV 自动预填；已解析目录识别固定使用 歌名-歌手-mv / 伴奏 / 人声。</div>
+          </div>
           <h3 style="margin:8px 0 12px">待解析 MV</h3>
           <div id="pendingFilesTable"></div>
           <h3 style="margin:18px 0 12px">解析队列</h3>
@@ -473,15 +488,6 @@
             <div class="actions" style="margin-top:14px">
               <button class="btn" onclick="saveSettings()">保存目录</button>
               <button class="btn primary" onclick="scan()">扫描目录</button>
-            </div>
-          </div>
-          <div class="card">
-            <h3>文件命名规则</h3>
-            <div class="sub" style="line-height:1.9;margin-top:8px">
-              歌名-歌手-mv.mp4<br>
-              歌名-歌手-伴奏.mp3 / wav<br>
-              歌名-歌手-人声.mp3 / wav<br>
-              原始 MV 先放入待解析目录，解析完成后成品写入已解析目录。
             </div>
           </div>
           <div class="card">
@@ -675,6 +681,18 @@
       }
     }
 
+    async function loadNameRuleConfig() {
+      try {
+        const json = await api('/api/settings');
+        const d = json.data || {};
+        $('pendingNameDelimiterInput').value = d.pendingNameDelimiter || '-';
+        $('pendingNameOrderInput').value = d.pendingNameOrder || 'title_singer';
+      } catch (e) {
+        if ($('pendingNameDelimiterInput')) $('pendingNameDelimiterInput').value = '-';
+        if ($('pendingNameOrderInput')) $('pendingNameOrderInput').value = 'title_singer';
+      }
+    }
+
     async function loadSeparatorStatus(showMessage = true) {
       try {
         const json = await api('/api/dependencies/separator');
@@ -734,6 +752,22 @@
       }
     }
 
+    async function saveNameRuleSettings() {
+      try {
+        await api('/api/settings', {
+          method: 'POST',
+          body: JSON.stringify({
+            pendingNameDelimiter: $('pendingNameDelimiterInput').value,
+            pendingNameOrder: $('pendingNameOrderInput').value
+          })
+        });
+        toast('识别规则已保存');
+        await Promise.all([loadNameRuleConfig(), loadPendingFiles()]);
+      } catch (e) {
+        toast(e.message);
+      }
+    }
+
     async function saveSettings() {
       try {
         await api('/api/settings', {
@@ -761,16 +795,11 @@
       }
     }
 
-    function statusBadge(row) {
-      return row.status === 1 ? '<span class="badge ok">完整</span>' : '<span class="badge bad">缺文件</span>';
-    }
-
     async function loadSongs() {
       const q = encodeURIComponent(($('songSearch') && $('songSearch').value) || '');
       const json = await api('/api/songs?search=' + q);
       const rows = json.data || [];
-      $('songsTable').innerHTML = table(['状态','歌名','歌手','MV','伴奏','人声','操作'], rows.map(row => [
-        statusBadge(row),
+      $('songsTable').innerHTML = table(['歌名','歌手','MV','伴奏','人声','操作'], rows.map(row => [
         '<input id="songTitle' + row.id + '" value="' + escapeAttr(row.song_title) + '">',
         '<input id="songSinger' + row.id + '" value="' + escapeAttr(row.singer_name) + '">',
         pathCell(row.video_path),
@@ -839,22 +868,22 @@
     }
 
     async function loadParseManage() {
-      await Promise.all([loadPendingFiles(), loadParseJobs()]);
+      await Promise.all([loadNameRuleConfig(), loadPendingFiles(), loadParseJobs()]);
     }
 
     async function loadPendingFiles() {
       try {
         const json = await api('/api/pending/files');
         const rows = json.data || [];
-        $('pendingFilesTable').innerHTML = table(['文件','歌名','歌手','是否解析','任务','操作'], rows.map(row => [
+        $('pendingFilesTable').innerHTML = table(['文件','歌名','歌手','是否解析','任务','操作'], rows.map((row, index) => [
           escapeHtml(row.fileName || ''),
-          escapeHtml(row.title || '-'),
-          escapeHtml(row.singerName || '-'),
+          '<input id="pendingTitle' + index + '" value="' + escapeAttr(row.title || '') + '" placeholder="手填歌名">',
+          '<input id="pendingSinger' + index + '" value="' + escapeAttr(row.singerName || '') + '" placeholder="手填歌手">',
           row.parsed ? '<span class="badge ok">已解析</span>' : '<span class="badge bad">未解析</span>',
           parseStatusBadge(row.jobStatus),
           '<div class="actions">' +
-            '<button class="btn small" onclick="parseFile(' + JSON.stringify(row.filePath).replace(/"/g, '&quot;') + ', false)">解析</button>' +
-            '<button class="btn small" onclick="parseFile(' + JSON.stringify(row.filePath).replace(/"/g, '&quot;') + ', true)">重新解析覆盖</button>' +
+            '<button class="btn small" onclick="parseFile(' + JSON.stringify(row.filePath).replace(/"/g, '&quot;') + ', false, ' + index + ')">解析</button>' +
+            '<button class="btn small" onclick="parseFile(' + JSON.stringify(row.filePath).replace(/"/g, '&quot;') + ', true, ' + index + ')">重新解析覆盖</button>' +
           '</div>'
         ]));
       } catch (e) {
@@ -862,11 +891,13 @@
       }
     }
 
-    async function parseFile(filePath, force) {
+    async function parseFile(filePath, force, index) {
       try {
+        const songTitle = $('pendingTitle' + index) ? $('pendingTitle' + index).value.trim() : '';
+        const singerName = $('pendingSinger' + index) ? $('pendingSinger' + index).value.trim() : '';
         const json = await api('/api/parse/start', {
           method: 'POST',
-          body: JSON.stringify({filePath, force})
+          body: JSON.stringify({filePath, force, songTitle, singerName})
         });
         toast(json.msg || '已加入解析任务');
         await Promise.all([loadStats(), loadParseManage()]);

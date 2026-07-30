@@ -36,6 +36,8 @@ AUTO_PARSE_ON_SCAN = os.environ.get("AUTO_PARSE_ON_SCAN", "true").lower() == "tr
 DEMUCS_PIP_PACKAGE = os.environ.get("DEMUCS_PIP_PACKAGE", "demucs==4.0.1").strip()
 PIP_INDEX_URL = os.environ.get("PIP_INDEX_URL", "https://pypi.tuna.tsinghua.edu.cn/simple").strip()
 PIP_EXTRA_ARGS = os.environ.get("PIP_EXTRA_ARGS", "").strip()
+DEFAULT_PENDING_NAME_DELIMITER = os.environ.get("PENDING_NAME_DELIMITER", "-").strip() or "-"
+DEFAULT_PENDING_NAME_ORDER = os.environ.get("PENDING_NAME_ORDER", "title_singer").strip() or "title_singer"
 
 VIDEO_EXTS = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
 AUDIO_EXTS = {".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg"}
@@ -212,6 +214,61 @@ def ensure_column(table_name, column_name, definition):
         DB.execute(f"ALTER TABLE {table_name} ADD COLUMN {column_name} {definition}")
 
 
+def migrate_parse_jobs_table():
+    columns = [row["name"] for row in DB.execute("PRAGMA table_info(parse_jobs)").fetchall()]
+    if "song_id" not in columns:
+        return
+    ensure_column("parse_jobs", "source_path", "TEXT NOT NULL DEFAULT ''")
+    ensure_column("parse_jobs", "song_title", "TEXT NOT NULL DEFAULT ''")
+    ensure_column("parse_jobs", "singer_name", "TEXT NOT NULL DEFAULT ''")
+    DB.execute(
+        """
+        UPDATE parse_jobs
+        SET source_path=COALESCE(
+              NULLIF(source_path, ''),
+              (SELECT COALESCE(songs.source_video_path, songs.video_path, '') FROM songs WHERE songs.id=parse_jobs.song_id)
+            ),
+            song_title=COALESCE(
+              NULLIF(song_title, ''),
+              (SELECT COALESCE(songs.song_title, '') FROM songs WHERE songs.id=parse_jobs.song_id)
+            ),
+            singer_name=COALESCE(
+              NULLIF(singer_name, ''),
+              (SELECT COALESCE(songs.singer_name, '') FROM songs WHERE songs.id=parse_jobs.song_id)
+            )
+        """
+    )
+    DB.execute("DROP INDEX IF EXISTS idx_parse_status")
+    DB.execute("ALTER TABLE parse_jobs RENAME TO parse_jobs_legacy")
+    DB.execute(
+        """
+        CREATE TABLE parse_jobs (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          source_path TEXT NOT NULL,
+          song_title TEXT NOT NULL,
+          singer_name TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'pending',
+          progress INTEGER NOT NULL DEFAULT 0,
+          force_parse INTEGER NOT NULL DEFAULT 0,
+          message TEXT,
+          create_time TEXT NOT NULL,
+          update_time TEXT NOT NULL
+        )
+        """
+    )
+    DB.execute(
+        """
+        INSERT INTO parse_jobs(
+          id,source_path,song_title,singer_name,status,progress,force_parse,message,create_time,update_time
+        )
+        SELECT id,source_path,song_title,singer_name,status,progress,force_parse,message,create_time,update_time
+        FROM parse_jobs_legacy
+        """
+    )
+    DB.execute("DROP TABLE parse_jobs_legacy")
+    DB.execute("CREATE INDEX idx_parse_status ON parse_jobs(status, create_time)")
+
+
 def init_db():
     with DB_LOCK:
         DB.executescript(
@@ -272,7 +329,9 @@ def init_db():
             );
             CREATE TABLE IF NOT EXISTS parse_jobs (
               id INTEGER PRIMARY KEY AUTOINCREMENT,
-              song_id INTEGER NOT NULL,
+              source_path TEXT NOT NULL,
+              song_title TEXT NOT NULL,
+              singer_name TEXT NOT NULL,
               status TEXT NOT NULL DEFAULT 'pending',
               progress INTEGER NOT NULL DEFAULT 0,
               force_parse INTEGER NOT NULL DEFAULT 0,
@@ -304,6 +363,7 @@ def init_db():
         ensure_column("singers", "region", "TEXT NOT NULL DEFAULT ''")
         ensure_column("singers", "language", "TEXT NOT NULL DEFAULT ''")
         ensure_column("singers", "gender", "TEXT NOT NULL DEFAULT ''")
+        migrate_parse_jobs_table()
         DB.execute("UPDATE parse_jobs SET status='failed', progress=0, message='服务重启，任务已中断', update_time=? WHERE status='running'", (now(),))
         DB.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", ("media_dir", DEFAULT_PARSED_DIR))
         DB.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", ("pending_dir", DEFAULT_PENDING_DIR))
@@ -313,6 +373,8 @@ def init_db():
         DB.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", ("demucs_pip_package", DEMUCS_PIP_PACKAGE))
         DB.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", ("pip_index_url", PIP_INDEX_URL))
         DB.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", ("pip_extra_args", PIP_EXTRA_ARGS))
+        DB.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", ("pending_name_delimiter", DEFAULT_PENDING_NAME_DELIMITER))
+        DB.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", ("pending_name_order", DEFAULT_PENDING_NAME_ORDER))
         count = DB.execute("SELECT COUNT(1) count FROM users").fetchone()["count"]
         if count == 0:
             DB.execute(
@@ -484,6 +546,34 @@ def parse_media_file(file_path):
     return {"title": title, "singer": singer, "column": column}
 
 
+def pending_file_key(file_path):
+    digest = hashlib.sha1(str(Path(file_path).resolve()).encode("utf-8")).hexdigest()[:16]
+    return f"pending:{digest}"
+
+
+def parse_pending_video_file(file_path):
+    path_obj = Path(file_path)
+    if path_obj.suffix.lower() not in VIDEO_EXTS:
+        return None
+    delimiter = setting("pending_name_delimiter", DEFAULT_PENDING_NAME_DELIMITER).strip() or "-"
+    order = setting("pending_name_order", DEFAULT_PENDING_NAME_ORDER).strip()
+    name = path_obj.stem.strip()
+    mv_suffix = f"{delimiter}mv"
+    if name.lower().endswith(mv_suffix.lower()):
+        name = name[: -len(mv_suffix)].strip()
+    parts = [part.strip() for part in name.split(delimiter) if part.strip()]
+    if len(parts) >= 2:
+        if order == "singer_title":
+            singer = parts[0]
+            title = delimiter.join(parts[1:]).strip()
+        else:
+            singer = parts[-1]
+            title = delimiter.join(parts[:-1]).strip()
+        if title and singer:
+            return {"title": title, "singer": singer, "file_key": f"{title}-{singer}", "matched": True}
+    return {"title": "", "singer": "", "file_key": pending_file_key(path_obj), "matched": False}
+
+
 def upsert_singer(singer_name, alias="", region="", language="", gender="", remark=""):
     name = str(singer_name or "").strip() or "未知歌手"
     meta = SEED_SINGER_META.get(name)
@@ -578,49 +668,92 @@ def scan_media(media_dir):
             item["source_video_path"] = str(file_path)
 
     success = 0
+    recognized_ids = []
     with DB_LOCK:
         for item in groups.values():
             complete = bool(item["video_path"] and item["accompaniment_path"] and item["vocals_path"])
             if complete:
                 success += 1
             singer_id = upsert_singer(item["singer_name"])
-            DB.execute(
+            row = DB.execute(
                 """
-                INSERT INTO songs(file_key,singer_id,song_title,singer_name,video_path,source_video_path,accompaniment_path,vocals_path,status,create_time,update_time)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?)
-                ON CONFLICT(file_key) DO UPDATE SET
-                  singer_id=excluded.singer_id,
-                  song_title=excluded.song_title,
-                  singer_name=excluded.singer_name,
-                  video_path=excluded.video_path,
-                  source_video_path=excluded.source_video_path,
-                  accompaniment_path=excluded.accompaniment_path,
-                  vocals_path=excluded.vocals_path,
-                  status=excluded.status,
-                  update_time=excluded.update_time
+                SELECT id FROM songs
+                WHERE file_key=?
+                   OR (? IS NOT NULL AND video_path=?)
+                   OR (? IS NOT NULL AND accompaniment_path=?)
+                   OR (? IS NOT NULL AND vocals_path=?)
+                ORDER BY id ASC LIMIT 1
                 """,
                 (
                     item["file_key"],
-                    singer_id,
-                    item["song_title"],
-                    item["singer_name"],
                     item["video_path"],
-                    item["source_video_path"],
+                    item["video_path"],
+                    item["accompaniment_path"],
                     item["accompaniment_path"],
                     item["vocals_path"],
-                    1 if complete else 0,
-                    now(),
-                    now(),
+                    item["vocals_path"],
                 ),
+            ).fetchone()
+            values = (
+                item["file_key"],
+                singer_id,
+                item["song_title"],
+                item["singer_name"],
+                item["video_path"],
+                item["source_video_path"],
+                item["accompaniment_path"],
+                item["vocals_path"],
+                1 if complete else 0,
+                now(),
             )
+            if row:
+                DB.execute(
+                    """
+                    UPDATE songs
+                    SET file_key=?, singer_id=?, song_title=?, singer_name=?, video_path=?, source_video_path=?,
+                        accompaniment_path=?, vocals_path=?, status=?, update_time=?
+                    WHERE id=?
+                    """,
+                    values + (row["id"],),
+                )
+                recognized_ids.append(row["id"])
+            else:
+                cur = DB.execute(
+                    """
+                    INSERT INTO songs(
+                      file_key,singer_id,song_title,singer_name,video_path,source_video_path,
+                      accompaniment_path,vocals_path,status,create_time,update_time
+                    )
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                    """,
+                    values[:-1] + (now(), values[-1]),
+                )
+                recognized_ids.append(cur.lastrowid)
+
+        existing_ids = [row["id"] for row in DB.execute("SELECT id FROM songs").fetchall()]
+        stale_ids = [song_id for song_id in existing_ids if song_id not in set(recognized_ids)]
+        if stale_ids:
+            placeholders = ",".join("?" for _ in stale_ids)
+            DB.execute(f"DELETE FROM song_queue WHERE song_id IN ({placeholders})", tuple(stale_ids))
+            DB.execute(f"DELETE FROM song_play_log WHERE song_id IN ({placeholders})", tuple(stale_ids))
+            DB.execute(f"DELETE FROM songs WHERE id IN ({placeholders})", tuple(stale_ids))
         fail_count = max(0, len(groups) - success)
-        message = f"扫描文件 {total} 个，识别歌曲 {len(groups)} 首，完整 {success} 首，缺文件 {fail_count} 首，跳过 {skipped} 个"
+        message = (
+            f"扫描文件 {total} 个，识别歌曲 {len(groups)} 首，完整 {success} 首，"
+            f"缺文件 {fail_count} 首，删除失效记录 {len(stale_ids)} 条，跳过 {skipped} 个"
+        )
         DB.execute(
             "INSERT INTO scan_log(media_dir,total_count,success_count,fail_count,message,create_time) VALUES(?,?,?,?,?,?)",
             (media_dir, total, success, fail_count, message, now()),
         )
         DB.commit()
-    return {"total": total, "success": success, "fail": fail_count, "message": message}
+    return {
+        "total": total,
+        "success": success,
+        "fail": fail_count,
+        "deleted": len(stale_ids),
+        "message": message,
+    }
 
 
 def scan_pending_media(pending_dir):
@@ -629,44 +762,16 @@ def scan_pending_media(pending_dir):
         return {"total": 0, "success": 0, "fail": 1, "message": f"待解析目录不存在: {pending_dir}"}
 
     total = 0
-    created_or_updated = 0
-    skipped = 0
-    with DB_LOCK:
-        for file_path in pending_path.rglob("*"):
-            if not file_path.is_file() or file_path.suffix.lower() not in VIDEO_EXTS:
-                continue
-            parsed = parse_media_file(file_path)
-            if not parsed or parsed["column"] != "video_path":
-                skipped += 1
-                continue
-            total += 1
-            file_key = f"{parsed['title']}-{parsed['singer']}"
-            singer_id = upsert_singer(parsed["singer"])
-            row = DB.execute("SELECT * FROM songs WHERE file_key=?", (file_key,)).fetchone()
-            if row and row["status"] == 1 and row["accompaniment_path"] and row["vocals_path"]:
-                skipped += 1
-                continue
-            if row:
-                DB.execute(
-                    """
-                    UPDATE songs SET singer_id=?, song_title=?, singer_name=?, video_path=?, source_video_path=?, status=0, update_time=?
-                    WHERE file_key=?
-                    """,
-                    (singer_id, parsed["title"], parsed["singer"], str(file_path), str(file_path), now(), file_key),
-                )
-            else:
-                DB.execute(
-                    """
-                    INSERT INTO songs(file_key,singer_id,song_title,singer_name,video_path,source_video_path,status,create_time,update_time)
-                    VALUES(?,?,?,?,?,?,?,?,?)
-                    """,
-                    (file_key, singer_id, parsed["title"], parsed["singer"], str(file_path), str(file_path), 0, now(), now()),
-                )
-            created_or_updated += 1
-        DB.commit()
-
-    message = f"待解析目录扫描 MV {total} 个，加入媒体库 {created_or_updated} 个，跳过 {skipped} 个"
-    return {"total": total, "success": created_or_updated, "fail": 0, "message": message}
+    matched = 0
+    for file_path in pending_path.rglob("*"):
+        if not file_path.is_file() or file_path.suffix.lower() not in VIDEO_EXTS:
+            continue
+        total += 1
+        parsed = parse_pending_video_file(file_path)
+        if parsed and parsed["matched"]:
+            matched += 1
+    message = f"待解析目录发现 MV {total} 个，命名规则匹配 {matched} 个"
+    return {"total": total, "success": matched, "fail": 0, "message": message}
 
 
 def scan_library_dirs(parsed_dir, pending_dir):
@@ -674,13 +779,14 @@ def scan_library_dirs(parsed_dir, pending_dir):
     Path(pending_dir).mkdir(parents=True, exist_ok=True)
     parsed_result = scan_media(parsed_dir)
     pending_result = scan_pending_media(pending_dir)
+    message = f"{parsed_result['message']}；{pending_result['message']}"
     return {
         "total": parsed_result["total"] + pending_result["total"],
         "success": parsed_result["success"] + pending_result["success"],
         "fail": parsed_result["fail"] + pending_result["fail"],
         "parsed": parsed_result,
         "pending": pending_result,
-        "message": f"{parsed_result['message']}；{pending_result['message']}",
+        "message": message,
     }
 
 
@@ -694,35 +800,32 @@ def list_pending_files():
         for file_path in sorted(pending_dir.rglob("*")):
             if not file_path.is_file() or file_path.suffix.lower() not in VIDEO_EXTS:
                 continue
-            parsed = parse_media_file(file_path)
-            if parsed and parsed["column"] == "video_path":
-                title = parsed["title"]
-                singer = parsed["singer"]
-                file_key = f"{title}-{singer}"
-            else:
-                title = file_path.stem
-                singer = ""
-                file_key = file_path.stem
-            song = DB.execute("SELECT * FROM songs WHERE file_key=?", (file_key,)).fetchone()
+            parsed = parse_pending_video_file(file_path)
+            title = parsed["title"] if parsed else ""
+            singer = parsed["singer"] if parsed else ""
+            file_key = parsed["file_key"] if parsed else pending_file_key(file_path)
             job = DB.execute(
-                "SELECT status,progress,message FROM parse_jobs WHERE song_id=? ORDER BY id DESC LIMIT 1",
-                (song["id"],),
-            ).fetchone() if song else None
+                """
+                SELECT status,progress,message,song_title,singer_name
+                FROM parse_jobs WHERE source_path=? ORDER BY id DESC LIMIT 1
+                """,
+                (str(file_path),),
+            ).fetchone()
+            if job and not (parsed and parsed["matched"]):
+                title = job["song_title"]
+                singer = job["singer_name"]
             base = f"{safe_name(title)}-{safe_name(singer)}"
             expected_video = parsed_dir / f"{base}-mv{file_path.suffix.lower()}"
-            expected_acc = parsed_dir / f"{base}-伴奏.mp3"
-            expected_vocals = parsed_dir / f"{base}-人声.mp3"
-            parsed_ready = bool(
-                (song and song["status"] == 1)
-                or (expected_video.exists() and expected_acc.exists() and expected_vocals.exists())
-            )
+            expected_acc = parsed_dir / f"{base}-伴奏.wav"
+            expected_vocals = parsed_dir / f"{base}-人声.wav"
+            parsed_ready = bool(title and singer and expected_video.exists() and expected_acc.exists() and expected_vocals.exists())
             rows.append({
                 "filePath": str(file_path),
                 "fileName": file_path.name,
                 "title": title,
                 "singerName": singer,
                 "fileKey": file_key,
-                "songId": song["id"] if song else 0,
+                "matched": bool(parsed and parsed["matched"]),
                 "parsed": parsed_ready,
                 "jobStatus": job["status"] if job else "",
                 "jobProgress": job["progress"] if job else 0,
@@ -731,34 +834,44 @@ def list_pending_files():
     return rows
 
 
-def ensure_pending_song(file_path):
+def parse_task_from_file(file_path, title_override="", singer_override=""):
     path_obj = Path(file_path)
     if not path_obj.exists() or path_obj.suffix.lower() not in VIDEO_EXTS:
         raise RuntimeError("待解析 MV 文件不存在")
-    parsed = parse_media_file(path_obj)
-    if not parsed or parsed["column"] != "video_path":
-        raise RuntimeError("文件名不符合 歌名-歌手-mv 格式")
-    file_key = f"{parsed['title']}-{parsed['singer']}"
-    with DB_LOCK:
-        singer_id = upsert_singer(parsed["singer"])
-        row = DB.execute("SELECT id FROM songs WHERE file_key=?", (file_key,)).fetchone()
-        if row:
-            DB.execute(
-                "UPDATE songs SET singer_id=?, song_title=?, singer_name=?, video_path=?, source_video_path=?, status=0, update_time=? WHERE id=?",
-                (singer_id, parsed["title"], parsed["singer"], str(path_obj), str(path_obj), now(), row["id"]),
-            )
-            song_id = row["id"]
-        else:
-            cur = DB.execute(
-                """
-                INSERT INTO songs(file_key,singer_id,song_title,singer_name,video_path,source_video_path,status,create_time,update_time)
-                VALUES(?,?,?,?,?,?,?,?,?)
-                """,
-                (file_key, singer_id, parsed["title"], parsed["singer"], str(path_obj), str(path_obj), 0, now(), now()),
-            )
-            song_id = cur.lastrowid
-        DB.commit()
-    return song_id
+    parsed = parse_pending_video_file(path_obj)
+    if not parsed:
+        raise RuntimeError("待解析 MV 文件不存在")
+    title = str(title_override or "").strip()
+    singer = str(singer_override or "").strip()
+    if title:
+        parsed["title"] = title
+    if singer:
+        parsed["singer"] = singer
+    if not parsed["title"] or not parsed["singer"]:
+        raise RuntimeError(f"请填写歌名和歌手：{path_obj.name}")
+    return {
+        "source_path": str(path_obj),
+        "song_title": parsed["title"],
+        "singer_name": parsed["singer"],
+    }
+
+
+def pending_parse_tasks():
+    pending_dir = Path(setting("pending_dir", DEFAULT_PENDING_DIR))
+    if not pending_dir.exists():
+        return []
+    tasks = []
+    for file_path in sorted(pending_dir.rglob("*")):
+        if not file_path.is_file() or file_path.suffix.lower() not in VIDEO_EXTS:
+            continue
+        parsed = parse_pending_video_file(file_path)
+        if parsed and parsed["matched"]:
+            tasks.append({
+                "source_path": str(file_path),
+                "song_title": parsed["title"],
+                "singer_name": parsed["singer"],
+            })
+    return tasks
 
 
 def command_available(command):
@@ -938,9 +1051,9 @@ def safe_name(value):
     return text.strip(". ") or "unknown"
 
 
-def parse_output_paths(song):
-    video_path = Path(song["video_path"])
-    base = f"{safe_name(song['song_title'])}-{safe_name(song['singer_name'])}"
+def parse_output_paths(task):
+    video_path = Path(task["source_path"])
+    base = f"{safe_name(task['song_title'])}-{safe_name(task['singer_name'])}"
     output_dir = Path(setting("parsed_dir", DEFAULT_PARSED_DIR))
     return (
         output_dir / f"{base}-mv{video_path.suffix.lower()}",
@@ -949,32 +1062,42 @@ def parse_output_paths(song):
     )
 
 
-def copy_video_to_parsed(source_path, target_path):
+def create_silent_video(source_path, target_path):
+    if not command_available("ffmpeg"):
+        raise RuntimeError("未找到 FFmpeg，无法生成无声 MV")
     target_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(
+        prefix=f".{target_path.stem}-",
+        suffix=target_path.suffix,
+        dir=str(target_path.parent),
+    )
+    os.close(fd)
+    temp_path = Path(temp_name)
+    temp_path.unlink(missing_ok=True)
     try:
-        if source_path.resolve() == target_path.resolve():
-            return
-    except Exception:
-        pass
-    if target_path.exists() and target_path.stat().st_size == source_path.stat().st_size:
-        return
-    shutil.copy2(source_path, target_path)
-
-
-def update_song_status(song_id, video_path=None, accompaniment_path=None, vocals_path=None):
-    with DB_LOCK:
-        row = DB.execute("SELECT * FROM songs WHERE id=?", (song_id,)).fetchone()
-        if not row:
-            return
-        video = video_path if video_path is not None else row["video_path"]
-        acc = accompaniment_path if accompaniment_path is not None else row["accompaniment_path"]
-        vocals = vocals_path if vocals_path is not None else row["vocals_path"]
-        status = 1 if video and acc and vocals and Path(video).exists() and Path(acc).exists() and Path(vocals).exists() else 0
-        DB.execute(
-            "UPDATE songs SET video_path=?, accompaniment_path=?, vocals_path=?, status=?, update_time=? WHERE id=?",
-            (video, acc, vocals, status, now(), song_id),
+        run_command(
+            [
+                "ffmpeg",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-i",
+                str(source_path),
+                "-map",
+                "0:v:0",
+                "-c:v",
+                "copy",
+                "-an",
+                str(temp_path),
+            ],
+            timeout=None,
         )
-        DB.commit()
+        if not temp_path.exists() or temp_path.stat().st_size <= 0:
+            raise RuntimeError("无声 MV 文件生成失败")
+        os.replace(temp_path, target_path)
+    finally:
+        temp_path.unlink(missing_ok=True)
 
 
 def command_env(extra=None):
@@ -1076,33 +1199,44 @@ def set_parse_job(job_id, status, progress=None, message=None):
 def process_parse_job(job_id):
     with DB_LOCK:
         job = DB.execute("SELECT * FROM parse_jobs WHERE id=?", (job_id,)).fetchone()
-        song = DB.execute("SELECT * FROM songs WHERE id=?", (job["song_id"],)).fetchone() if job else None
-    if not job or not song:
-        set_parse_job(job_id, "failed", 0, "任务或歌曲不存在")
+    if not job:
+        return
+    if not job["source_path"] or not job["song_title"] or not job["singer_name"]:
+        set_parse_job(job_id, "failed", 0, "解析任务缺少源文件、歌名或歌手")
         return
     if job["status"] != "pending":
         return
     set_parse_job(job_id, "running", 5, "开始解析")
-    if not song["video_path"] or not Path(song["video_path"]).exists():
+    video_path = Path(job["source_path"])
+    if not video_path.exists() or video_path.suffix.lower() not in VIDEO_EXTS:
         set_parse_job(job_id, "failed", 0, "MV 文件不存在")
         return
-    if not job["force_parse"] and song["accompaniment_path"] and song["vocals_path"]:
-        acc_exists = Path(song["accompaniment_path"]).exists()
-        vocals_exists = Path(song["vocals_path"]).exists()
-        if acc_exists and vocals_exists:
-            set_parse_job(job_id, "success", 100, "已存在伴奏和人声，跳过解析")
-            return
 
-    video_path = Path(song["video_path"])
-    parsed_video_path, accompaniment_path, vocals_path = parse_output_paths(song)
+    parsed_video_path, accompaniment_path, vocals_path = parse_output_paths(job)
+    outputs = (parsed_video_path, accompaniment_path, vocals_path)
+    if not job["force_parse"] and all(path.exists() for path in outputs):
+        result = scan_media(setting("parsed_dir", DEFAULT_PARSED_DIR))
+        set_parse_job(job_id, "success", 100, f"解析文件已存在，已刷新歌单：{result['success']} 首可点")
+        return
+
     try:
         set_parse_job(job_id, "running", 15, "正在解析音轨")
-        acc, vocals, message = separate_with_demucs_only(video_path, accompaniment_path, vocals_path)
-        set_parse_job(job_id, "running", 75, "正在复制MV到已解析目录")
-        copy_video_to_parsed(video_path, parsed_video_path)
-        set_parse_job(job_id, "running", 90, "正在更新媒体库")
-        update_song_status(song["id"], str(parsed_video_path), acc, vocals)
-        set_parse_job(job_id, "success", 100, message)
+        parsed_video_path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".karaoke-parse-", dir=str(parsed_video_path.parent)) as stage_dir:
+            stage_path = Path(stage_dir)
+            stage_video = stage_path / parsed_video_path.name
+            stage_acc = stage_path / accompaniment_path.name
+            stage_vocals = stage_path / vocals_path.name
+            _, _, message = separate_with_demucs_only(video_path, stage_acc, stage_vocals)
+            set_parse_job(job_id, "running", 75, "正在生成无声MV")
+            create_silent_video(video_path, stage_video)
+            set_parse_job(job_id, "running", 85, "正在覆盖已解析文件")
+            os.replace(stage_video, parsed_video_path)
+            os.replace(stage_acc, accompaniment_path)
+            os.replace(stage_vocals, vocals_path)
+        set_parse_job(job_id, "running", 92, "正在识别已解析目录")
+        result = scan_media(setting("parsed_dir", DEFAULT_PARSED_DIR))
+        set_parse_job(job_id, "success", 100, f"{message}；歌单已刷新，可点歌曲 {result['success']} 首")
     except Exception as exc:
         set_parse_job(job_id, "failed", 0, str(exc))
 
@@ -1119,30 +1253,41 @@ def parse_worker():
             PARSE_QUEUE.task_done()
 
 
-def enqueue_parse_jobs(song_ids=None, force=False):
+def enqueue_parse_tasks(tasks, force=False):
     force_value = 1 if force else 0
     with DB_LOCK:
-        if song_ids:
-            placeholders = ",".join("?" for _ in song_ids)
-            rows = DB.execute(f"SELECT * FROM songs WHERE id IN ({placeholders}) AND video_path IS NOT NULL", tuple(song_ids)).fetchall()
-        else:
-            rows = DB.execute("SELECT * FROM songs WHERE video_path IS NOT NULL ORDER BY id ASC").fetchall()
         created = []
         skipped = 0
-        for row in rows:
+        for task in tasks:
+            source_path = str(task.get("source_path") or "").strip()
+            song_title = str(task.get("song_title") or "").strip()
+            singer_name = str(task.get("singer_name") or "").strip()
+            if not source_path or not song_title or not singer_name or not Path(source_path).exists():
+                skipped += 1
+                continue
             existing = DB.execute(
-                "SELECT id FROM parse_jobs WHERE song_id=? AND status IN ('pending','running') LIMIT 1",
-                (row["id"],),
+                "SELECT id FROM parse_jobs WHERE source_path=? AND status IN ('pending','running') LIMIT 1",
+                (source_path,),
             ).fetchone()
             if existing:
                 skipped += 1
                 continue
-            if not force and row["accompaniment_path"] and row["vocals_path"] and Path(row["accompaniment_path"]).exists() and Path(row["vocals_path"]).exists():
+            output_paths = parse_output_paths({
+                "source_path": source_path,
+                "song_title": song_title,
+                "singer_name": singer_name,
+            })
+            if not force and all(path.exists() for path in output_paths):
                 skipped += 1
                 continue
             cur = DB.execute(
-                "INSERT INTO parse_jobs(song_id,status,progress,force_parse,message,create_time,update_time) VALUES(?,?,?,?,?,?,?)",
-                (row["id"], "pending", 0, force_value, "等待解析", now(), now()),
+                """
+                INSERT INTO parse_jobs(
+                  source_path,song_title,singer_name,status,progress,force_parse,message,create_time,update_time
+                )
+                VALUES(?,?,?,?,?,?,?,?,?)
+                """,
+                (source_path, song_title, singer_name, "pending", 0, force_value, "等待解析", now(), now()),
             )
             created.append(cur.lastrowid)
         DB.commit()
@@ -1567,9 +1712,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_stats(self):
         with DB_LOCK:
+            song_rows = DB.execute("SELECT video_path,accompaniment_path,vocals_path FROM songs").fetchall()
             data = {
-                "songCount": DB.execute("SELECT COUNT(1) count FROM songs").fetchone()["count"],
-                "readySongCount": DB.execute("SELECT COUNT(1) count FROM songs WHERE status=1").fetchone()["count"],
+                "songCount": len(song_rows),
+                "readySongCount": sum(1 for row in song_rows if song_complete(row)),
                 "playCount": DB.execute("SELECT COUNT(1) count FROM song_play_log").fetchone()["count"],
                 "userCount": DB.execute("SELECT COUNT(1) count FROM users").fetchone()["count"],
                 "queueCount": DB.execute("SELECT COUNT(1) count FROM song_queue").fetchone()["count"],
@@ -1633,15 +1779,21 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_songs(self, params):
         search = str(params.get("search") or "").strip()
+        filters = [
+            "status=1",
+            "video_path IS NOT NULL",
+            "accompaniment_path IS NOT NULL",
+            "vocals_path IS NOT NULL",
+        ]
+        values = []
         if search:
-            where = "WHERE song_title LIKE ? OR singer_name LIKE ?"
-            values = (f"%{search}%", f"%{search}%")
-        else:
-            where = ""
-            values = ()
+            filters.append("(song_title LIKE ? OR singer_name LIKE ?)")
+            values.extend([f"%{search}%", f"%{search}%"])
+        where = "WHERE " + " AND ".join(filters)
         with DB_LOCK:
-            rows = DB.execute(f"SELECT * FROM songs {where} ORDER BY status DESC, id DESC LIMIT 200", values).fetchall()
-        return self.send_json(ok(rows_to_plain(rows)))
+            rows = DB.execute(f"SELECT * FROM songs {where} ORDER BY id DESC", values).fetchall()
+        complete_rows = [row for row in rows if song_complete(row)]
+        return self.send_json(ok(rows_to_plain(complete_rows[:200])))
 
     def api_song_update(self, user):
         require_admin(user)
@@ -1745,6 +1897,14 @@ class Handler(BaseHTTPRequestHandler):
                 save_setting("pip_index_url", str(body.get("pipIndexUrl") or "").strip())
             if "pipExtraArgs" in body:
                 save_setting("pip_extra_args", str(body.get("pipExtraArgs") or "").strip())
+            if "pendingNameDelimiter" in body:
+                delimiter = str(body.get("pendingNameDelimiter") or "").strip()
+                save_setting("pending_name_delimiter", delimiter or DEFAULT_PENDING_NAME_DELIMITER)
+            if "pendingNameOrder" in body:
+                order = str(body.get("pendingNameOrder") or "").strip()
+                if order not in ("title_singer", "singer_title"):
+                    order = DEFAULT_PENDING_NAME_ORDER
+                save_setting("pending_name_order", order)
         return self.send_json(ok({
             "mediaDir": setting("parsed_dir", setting("media_dir", DEFAULT_PARSED_DIR)),
             "pendingDir": setting("pending_dir", DEFAULT_PENDING_DIR),
@@ -1757,6 +1917,8 @@ class Handler(BaseHTTPRequestHandler):
             "demucsPipPackage": setting("demucs_pip_package", DEMUCS_PIP_PACKAGE),
             "pipIndexUrl": setting("pip_index_url", PIP_INDEX_URL),
             "pipExtraArgs": setting("pip_extra_args", PIP_EXTRA_ARGS),
+            "pendingNameDelimiter": setting("pending_name_delimiter", DEFAULT_PENDING_NAME_DELIMITER),
+            "pendingNameOrder": setting("pending_name_order", DEFAULT_PENDING_NAME_ORDER),
             "accelerators": detect_accelerators(),
         }))
 
@@ -1778,7 +1940,7 @@ class Handler(BaseHTTPRequestHandler):
             setting("pending_dir", DEFAULT_PENDING_DIR),
         )
         if setting_bool("auto_parse_on_scan", AUTO_PARSE_ON_SCAN):
-            parse_result = enqueue_parse_jobs(None, False)
+            parse_result = enqueue_parse_tasks(pending_parse_tasks(), False)
             result["parseCreated"] = parse_result["created"]
             result["parseSkipped"] = parse_result["skipped"]
             result["message"] = f"{result['message']}，自动加入解析任务 {parse_result['created']} 个"
@@ -1797,22 +1959,25 @@ class Handler(BaseHTTPRequestHandler):
         require_admin(user)
         body = self.read_json()
         force = bool(body.get("force"))
-        raw_song_ids = body.get("songIds")
-        if raw_song_ids is None and body.get("songId"):
-            raw_song_ids = [body.get("songId")]
         raw_file_paths = body.get("filePaths")
-        if raw_file_paths is None and body.get("filePath"):
-            raw_file_paths = [body.get("filePath")]
-        song_ids = None
-        collected_ids = []
-        if isinstance(raw_song_ids, list):
-            collected_ids.extend([int(v) for v in raw_song_ids if int(v or 0) > 0])
+        tasks = []
         if isinstance(raw_file_paths, list):
             for file_path in raw_file_paths:
-                collected_ids.append(ensure_pending_song(str(file_path)))
-        if collected_ids:
-            song_ids = sorted(set(collected_ids))
-        result = enqueue_parse_jobs(song_ids, force)
+                try:
+                    tasks.append(parse_task_from_file(str(file_path)))
+                except RuntimeError:
+                    continue
+        elif body.get("filePath"):
+            tasks.append(
+                parse_task_from_file(
+                    str(body.get("filePath")),
+                    body.get("songTitle") or body.get("title") or "",
+                    body.get("singerName") or body.get("singer") or "",
+                )
+            )
+        if not tasks:
+            return self.send_json(fail("没有可加入队列的待解析 MV", 500))
+        result = enqueue_parse_tasks(tasks, force)
         return self.send_json(ok(result, f"已加入 {result['created']} 个解析任务，跳过 {result['skipped']} 个"))
 
     def api_parse_control(self, user):
@@ -1834,9 +1999,8 @@ class Handler(BaseHTTPRequestHandler):
         with DB_LOCK:
             rows = DB.execute(
                 """
-                SELECT parse_jobs.*, songs.song_title, songs.singer_name, songs.video_path, songs.accompaniment_path, songs.vocals_path
-                FROM parse_jobs LEFT JOIN songs ON songs.id=parse_jobs.song_id
-                ORDER BY parse_jobs.id DESC LIMIT 100
+                SELECT id,source_path,song_title,singer_name,status,progress,force_parse,message,create_time,update_time
+                FROM parse_jobs ORDER BY id DESC LIMIT 100
                 """
             ).fetchall()
         return self.send_json(ok(rows_to_plain(rows)))
@@ -1894,7 +2058,7 @@ def main():
                 setting("pending_dir", DEFAULT_PENDING_DIR),
             )
             if setting_bool("auto_parse_on_scan", AUTO_PARSE_ON_SCAN):
-                enqueue_parse_jobs(None, False)
+                enqueue_parse_tasks(pending_parse_tasks(), False)
         except Exception as exc:
             print(f"scan on startup failed: {exc}", file=sys.stderr)
     server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
