@@ -1,7 +1,7 @@
 {
     ".url": {
         "karaoke-lite.Application": {
-            "title": "{display_name}",
+            "title": "家庭KTV轻量后台",
             "icon": "images/icon_{0}.png",
             "type": "url",
             "protocol": "http",

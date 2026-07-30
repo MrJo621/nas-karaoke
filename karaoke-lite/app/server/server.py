@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import hmac
+import importlib
 import json
 import mimetypes
 import os
@@ -30,16 +31,8 @@ DEFAULT_PARSED_DIR = os.environ.get("PARSED_DIR", str(Path(DEFAULT_MEDIA_DIR) / 
 ALLOW_REGISTER = os.environ.get("ALLOW_REGISTER", "true").lower() == "true"
 SCAN_ON_STARTUP = os.environ.get("SCAN_ON_STARTUP", "true").lower() == "true"
 TOKEN_TTL_HOURS = int(os.environ.get("TOKEN_TTL_HOURS", "720"))
-FFMPEG_BIN = os.environ.get("FFMPEG_BIN", "ffmpeg")
-PARSE_MODE = os.environ.get("PARSE_MODE", "center").lower()
-PARSE_ENGINE = os.environ.get("PARSE_ENGINE", "auto").lower()
-SEPARATOR_CMD = os.environ.get("SEPARATOR_CMD", "").strip()
-SEPARATOR_GPU_CMD = os.environ.get("SEPARATOR_GPU_CMD", "").strip()
-SEPARATOR_CPU_CMD = os.environ.get("SEPARATOR_CPU_CMD", "").strip()
-PARSE_ACCELERATOR = os.environ.get("PARSE_ACCELERATOR", "auto").lower()
 PARSE_PAUSED = os.environ.get("PARSE_PAUSED", "true").lower() == "true"
 AUTO_PARSE_ON_SCAN = os.environ.get("AUTO_PARSE_ON_SCAN", "true").lower() == "true"
-ALLOW_FFMPEG_FALLBACK = os.environ.get("ALLOW_FFMPEG_FALLBACK", "false").lower() == "true"
 DEMUCS_PIP_PACKAGE = os.environ.get("DEMUCS_PIP_PACKAGE", "demucs==4.0.1").strip()
 PIP_INDEX_URL = os.environ.get("PIP_INDEX_URL", "https://pypi.tuna.tsinghua.edu.cn/simple").strip()
 PIP_EXTRA_ARGS = os.environ.get("PIP_EXTRA_ARGS", "").strip()
@@ -128,6 +121,8 @@ def activate_python_package_dir():
         paths = [item for item in current.split(os.pathsep) if item]
         if package_path not in paths:
             os.environ["PYTHONPATH"] = package_path + (os.pathsep + current if current else "")
+        sys.path_importer_cache.pop(package_path, None)
+        importlib.invalidate_caches()
 
 
 activate_python_package_dir()
@@ -313,16 +308,8 @@ def init_db():
         DB.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", ("media_dir", DEFAULT_PARSED_DIR))
         DB.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", ("pending_dir", DEFAULT_PENDING_DIR))
         DB.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", ("parsed_dir", DEFAULT_PARSED_DIR))
-        DB.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", ("ffmpeg_bin", FFMPEG_BIN))
-        DB.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", ("parse_mode", PARSE_MODE))
-        DB.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", ("parse_engine", PARSE_ENGINE))
-        DB.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", ("separator_cmd", SEPARATOR_CMD))
-        DB.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", ("separator_gpu_cmd", SEPARATOR_GPU_CMD))
-        DB.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", ("separator_cpu_cmd", SEPARATOR_CPU_CMD))
-        DB.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", ("parse_accelerator", PARSE_ACCELERATOR))
         DB.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", ("parse_paused", "true" if PARSE_PAUSED else "false"))
         DB.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", ("auto_parse_on_scan", "true" if AUTO_PARSE_ON_SCAN else "false"))
-        DB.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", ("allow_ffmpeg_fallback", "true" if ALLOW_FFMPEG_FALLBACK else "false"))
         DB.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", ("demucs_pip_package", DEMUCS_PIP_PACKAGE))
         DB.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", ("pip_index_url", PIP_INDEX_URL))
         DB.execute("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", ("pip_extra_args", PIP_EXTRA_ARGS))
@@ -774,27 +761,26 @@ def ensure_pending_song(file_path):
     return song_id
 
 
-def ffmpeg_available():
-    bin_name = setting("ffmpeg_bin", FFMPEG_BIN)
-    if Path(bin_name).is_file():
-        return True
-    return shutil.which(bin_name) is not None
-
-
 def command_available(command):
     return shutil.which(command) is not None
 
 
-def python_package_available(package_name):
+def python_package_available(package_name, timeout=10):
     cached = PACKAGE_AVAILABLE_CACHE.get(package_name)
     if cached is not None:
         return cached
     try:
         result = subprocess.run(
-            [sys.executable, "-c", f"import {package_name}"],
+            [
+                sys.executable,
+                "-c",
+                "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec(sys.argv[1]) else 1)",
+                package_name,
+            ],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            timeout=2,
+            timeout=timeout,
+            env=command_env(),
         )
         available = result.returncode == 0
     except Exception:
@@ -839,6 +825,12 @@ def set_dependency_job(**kwargs):
 def dependency_status():
     with DEPENDENCY_LOCK:
         job = dict(DEPENDENCY_INSTALL_JOB)
+    demucs_ok = demucs_available()
+    if demucs_ok and not job.get("running") and job.get("status") in ("idle", "failed", "", None):
+        job.update({
+            "status": "success",
+            "message": "Demucs 已安装可用",
+        })
     return {
         "pythonExecutable": sys.executable,
         "pythonVersion": python_version_text(),
@@ -849,8 +841,7 @@ def dependency_status():
         "pipIndexUrl": setting("pip_index_url", PIP_INDEX_URL),
         "pipExtraArgs": setting("pip_extra_args", PIP_EXTRA_ARGS),
         "pipAvailable": pip_available(),
-        "ffmpegAvailable": ffmpeg_available(),
-        "demucsAvailable": demucs_available(),
+        "demucsAvailable": demucs_ok,
         "accelerators": detect_accelerators(),
         "installJob": job,
     }
@@ -935,8 +926,6 @@ def detect_accelerators():
         items.append({"type": "cuda", "vendor": "nvidia", "name": "NVIDIA CUDA"})
     if command_available("rocm-smi") or command_available("rocminfo"):
         items.append({"type": "rocm", "vendor": "amd", "name": "AMD ROCm"})
-    if Path("/dev/dri").exists():
-        items.append({"type": "vaapi", "vendor": "intel/amd", "name": "VAAPI / DRI"})
     if sys.platform == "darwin":
         items.append({"type": "mps", "vendor": "apple", "name": "Apple Metal"})
     return items
@@ -955,8 +944,8 @@ def parse_output_paths(song):
     output_dir = Path(setting("parsed_dir", DEFAULT_PARSED_DIR))
     return (
         output_dir / f"{base}-mv{video_path.suffix.lower()}",
-        output_dir / f"{base}-伴奏.mp3",
-        output_dir / f"{base}-人声.mp3",
+        output_dir / f"{base}-伴奏.wav",
+        output_dir / f"{base}-人声.wav",
     )
 
 
@@ -1008,15 +997,6 @@ def run_command(args, timeout=None, shell=False, env=None):
         raise RuntimeError(detail[-500:] or f"命令执行失败: {result.returncode}")
 
 
-def convert_audio_to_mp3(source_path, target_path):
-    bin_name = setting("ffmpeg_bin", FFMPEG_BIN)
-    if not ffmpeg_available():
-        raise RuntimeError("Demucs 已分离音频，但未找到 ffmpeg，无法转换为 mp3")
-    run_command([
-        bin_name, "-y", "-i", str(source_path), "-vn", "-acodec", "libmp3lame", "-q:a", "2", str(target_path)
-    ])
-
-
 def demucs_device_for_accelerator(accelerator):
     acc_type = (accelerator or {}).get("type", "cpu")
     if acc_type == "mps":
@@ -1053,142 +1033,29 @@ def separate_with_demucs(video_path, accompaniment_path, vocals_path, accelerato
         acc_candidates = list(output_root.rglob("no_vocals.wav"))
         if not vocal_candidates or not acc_candidates:
             raise RuntimeError("Demucs 未输出 vocals.wav / no_vocals.wav")
-        convert_audio_to_mp3(acc_candidates[0], accompaniment_path)
-        convert_audio_to_mp3(vocal_candidates[0], vocals_path)
+        shutil.copy2(acc_candidates[0], accompaniment_path)
+        shutil.copy2(vocal_candidates[0], vocals_path)
     return str(accompaniment_path), str(vocals_path)
 
 
-def render_separator_command(template, video_path, accompaniment_path, vocals_path, accelerator=None):
-    accelerator = accelerator or {}
-    return template.format(
-        input=str(video_path),
-        accompaniment=str(accompaniment_path),
-        vocals=str(vocals_path),
-        output=str(accompaniment_path.parent),
-        accel=accelerator.get("type", "cpu"),
-        gpu=accelerator.get("type", "cpu"),
-        gpuVendor=accelerator.get("vendor", "cpu"),
-        gpuName=accelerator.get("name", "CPU"),
-    )
-
-
-def extract_with_ffmpeg(video_path, accompaniment_path, vocals_path):
-    bin_name = setting("ffmpeg_bin", FFMPEG_BIN)
-    parse_mode = setting("parse_mode", PARSE_MODE).lower()
-    if not ffmpeg_available():
-        raise RuntimeError("未找到 ffmpeg，请在 NAS 上安装 ffmpeg 或配置 SEPARATOR_CMD")
-    accompaniment_path.parent.mkdir(parents=True, exist_ok=True)
-    if parse_mode == "extract":
-        run_command([
-            bin_name, "-y", "-i", str(video_path), "-vn", "-acodec", "libmp3lame", "-q:a", "2", str(accompaniment_path)
-        ])
-        return str(accompaniment_path), None
-    if parse_mode != "center":
-        raise RuntimeError(f"不支持的解析模式: {parse_mode}")
-    run_command([
-        bin_name, "-y", "-i", str(video_path), "-vn",
-        "-af", "pan=stereo|c0=c0-c1|c1=c1-c0,volume=1.6",
-        "-acodec", "libmp3lame", "-q:a", "2", str(accompaniment_path)
-    ])
-    run_command([
-        bin_name, "-y", "-i", str(video_path), "-vn",
-        "-af", "pan=mono|c0=0.5*c0+0.5*c1",
-        "-acodec", "libmp3lame", "-q:a", "2", str(vocals_path)
-    ])
-    return str(accompaniment_path), str(vocals_path)
-
-
-def separate_with_command(command_template, video_path, accompaniment_path, vocals_path, accelerator=None):
-    if not command_template:
-        raise RuntimeError("未配置外部分离命令")
-    command = render_separator_command(command_template, video_path, accompaniment_path, vocals_path, accelerator)
-    accompaniment_path.parent.mkdir(parents=True, exist_ok=True)
-    run_command(command, shell=True)
-    if not accompaniment_path.exists():
-        raise RuntimeError(f"分离命令未生成伴奏文件: {accompaniment_path}")
-    if not vocals_path.exists():
-        raise RuntimeError(f"分离命令未生成人声文件: {vocals_path}")
-    return str(accompaniment_path), str(vocals_path)
-
-
-def separate_with_fallback(video_path, accompaniment_path, vocals_path):
-    parse_engine = setting("parse_engine", PARSE_ENGINE).lower()
-    accelerator_mode = setting("parse_accelerator", PARSE_ACCELERATOR).lower()
-    gpu_cmd = setting("separator_gpu_cmd", SEPARATOR_GPU_CMD).strip()
-    cpu_cmd = setting("separator_cpu_cmd", SEPARATOR_CPU_CMD).strip()
-    legacy_cmd = setting("separator_cmd", SEPARATOR_CMD).strip()
+def separate_with_demucs_only(video_path, accompaniment_path, vocals_path):
     accelerators = detect_accelerators()
     errors = []
-
-    if parse_engine in ("auto", "command") and accelerator_mode in ("auto", "gpu") and gpu_cmd:
-        candidates = accelerators or [{"type": "gpu", "vendor": "unknown", "name": "GPU"}]
-        for accelerator in candidates:
-            try:
-                acc, vocals = separate_with_command(gpu_cmd, video_path, accompaniment_path, vocals_path, accelerator)
-                return acc, vocals, f"GPU解析完成: {accelerator.get('name')}"
-            except Exception as exc:
-                errors.append(f"GPU({accelerator.get('name')}): {exc}")
-                if accompaniment_path.exists():
-                    accompaniment_path.unlink()
-                if vocals_path.exists():
-                    vocals_path.unlink()
-        if accelerator_mode == "gpu":
-            raise RuntimeError("; ".join(errors) or "GPU解析失败")
-
-    if parse_engine in ("auto", "command") and accelerator_mode in ("auto", "cpu") and cpu_cmd:
+    candidates = [item for item in accelerators if item.get("type") in ("cuda", "rocm", "mps", "gpu")]
+    candidates.append({"type": "cpu", "vendor": "cpu", "name": "CPU"})
+    for accelerator in candidates:
         try:
-            acc, vocals = separate_with_command(cpu_cmd, video_path, accompaniment_path, vocals_path, {"type": "cpu", "vendor": "cpu", "name": "CPU"})
-            return acc, vocals, "CPU解析完成"
+            acc, vocals = separate_with_demucs(video_path, accompaniment_path, vocals_path, accelerator)
+            return acc, vocals, f"Demucs解析完成: {accelerator.get('name')}"
         except Exception as exc:
-            errors.append(f"CPU: {exc}")
+            errors.append(f"Demucs({accelerator.get('name')}): {exc}")
             if accompaniment_path.exists():
                 accompaniment_path.unlink()
             if vocals_path.exists():
                 vocals_path.unlink()
-        if accelerator_mode == "cpu":
-            raise RuntimeError("; ".join(errors) or "CPU解析失败")
-
-    if parse_engine in ("auto", "command") and legacy_cmd:
-        try:
-            acc, vocals = separate_with_command(legacy_cmd, video_path, accompaniment_path, vocals_path, {"type": "auto", "vendor": "unknown", "name": "外部分离命令"})
-            return acc, vocals, "外部分离完成"
-        except Exception as exc:
-            errors.append(f"外部分离命令: {exc}")
-            if accompaniment_path.exists():
-                accompaniment_path.unlink()
-            if vocals_path.exists():
-                vocals_path.unlink()
-
-    if parse_engine in ("auto", "demucs"):
-        candidates = []
-        if accelerator_mode in ("auto", "gpu"):
-            candidates.extend([item for item in accelerators if item.get("type") in ("cuda", "rocm", "mps", "gpu")])
-        if accelerator_mode in ("auto", "cpu"):
-            candidates.append({"type": "cpu", "vendor": "cpu", "name": "CPU"})
-        elif accelerator_mode == "gpu" and not candidates:
-            candidates.append({"type": "cuda", "vendor": "unknown", "name": "GPU"})
-        for accelerator in candidates:
-            try:
-                acc, vocals = separate_with_demucs(video_path, accompaniment_path, vocals_path, accelerator)
-                return acc, vocals, f"Demucs解析完成: {accelerator.get('name')}"
-            except Exception as exc:
-                errors.append(f"Demucs({accelerator.get('name')}): {exc}")
-                if accompaniment_path.exists():
-                    accompaniment_path.unlink()
-                if vocals_path.exists():
-                    vocals_path.unlink()
-        if parse_engine == "demucs":
-            raise RuntimeError("; ".join(errors) or "Demucs解析失败")
-
-    if parse_engine != "ffmpeg" and not setting_bool("allow_ffmpeg_fallback", ALLOW_FFMPEG_FALLBACK):
-        detail = "; ".join(errors[-3:])
-        suffix = f"。最近错误：{detail}" if detail else ""
-        raise RuntimeError("未找到可用的真实人声分离器。请安装 Demucs，或在解析配置里填写 GPU/CPU/外部分离命令；ffmpeg轻量声道方案默认关闭，因为它不能真正拆分人声和伴奏" + suffix)
-
-    acc, vocals = extract_with_ffmpeg(video_path, accompaniment_path, vocals_path)
-    if vocals:
-        return acc, vocals, "ffmpeg轻量声道解析完成（非AI分离，效果有限）"
-    return acc, vocals, "ffmpeg已提取MV音轨为伴奏，未生成人声"
+    detail = "; ".join(errors[-3:])
+    suffix = f"。最近错误：{detail}" if detail else ""
+    raise RuntimeError("Demucs 解析失败，请确认 Demucs 已安装且模型缓存目录可写" + suffix)
 
 
 def set_parse_job(job_id, status, progress=None, message=None):
@@ -1230,7 +1097,7 @@ def process_parse_job(job_id):
     parsed_video_path, accompaniment_path, vocals_path = parse_output_paths(song)
     try:
         set_parse_job(job_id, "running", 15, "正在解析音轨")
-        acc, vocals, message = separate_with_fallback(video_path, accompaniment_path, vocals_path)
+        acc, vocals, message = separate_with_demucs_only(video_path, accompaniment_path, vocals_path)
         set_parse_job(job_id, "running", 75, "正在复制MV到已解析目录")
         copy_video_to_parsed(video_path, parsed_video_path)
         set_parse_job(job_id, "running", 90, "正在更新媒体库")
@@ -1868,28 +1735,8 @@ class Handler(BaseHTTPRequestHandler):
             if parsed_dir:
                 save_setting("parsed_dir", parsed_dir)
                 save_setting("media_dir", parsed_dir)
-            ffmpeg_bin = str(body.get("ffmpegBin") or "").strip()
-            if ffmpeg_bin:
-                save_setting("ffmpeg_bin", ffmpeg_bin)
-            parse_mode = str(body.get("parseMode") or "").strip().lower()
-            if parse_mode in ("center", "extract"):
-                save_setting("parse_mode", parse_mode)
-            parse_engine = str(body.get("parseEngine") or "").strip().lower()
-            if parse_engine in ("auto", "demucs", "command", "ffmpeg"):
-                save_setting("parse_engine", parse_engine)
-            if "separatorCmd" in body:
-                save_setting("separator_cmd", str(body.get("separatorCmd") or "").strip())
-            if "separatorGpuCmd" in body:
-                save_setting("separator_gpu_cmd", str(body.get("separatorGpuCmd") or "").strip())
-            if "separatorCpuCmd" in body:
-                save_setting("separator_cpu_cmd", str(body.get("separatorCpuCmd") or "").strip())
-            parse_accelerator = str(body.get("parseAccelerator") or "").strip().lower()
-            if parse_accelerator in ("auto", "gpu", "cpu"):
-                save_setting("parse_accelerator", parse_accelerator)
             if "autoParseOnScan" in body:
                 save_bool_setting("auto_parse_on_scan", body.get("autoParseOnScan"))
-            if "allowFfmpegFallback" in body:
-                save_bool_setting("allow_ffmpeg_fallback", body.get("allowFfmpegFallback"))
             if "demucsPipPackage" in body:
                 value = str(body.get("demucsPipPackage") or "").strip()
                 if value:
@@ -1903,19 +1750,10 @@ class Handler(BaseHTTPRequestHandler):
             "pendingDir": setting("pending_dir", DEFAULT_PENDING_DIR),
             "parsedDir": setting("parsed_dir", DEFAULT_PARSED_DIR),
             "allowRegister": ALLOW_REGISTER,
-            "parseMode": setting("parse_mode", PARSE_MODE),
-            "parseEngine": setting("parse_engine", PARSE_ENGINE),
-            "ffmpegBin": setting("ffmpeg_bin", FFMPEG_BIN),
-            "ffmpegAvailable": ffmpeg_available(),
+            "parseEngine": "demucs",
             "demucsAvailable": demucs_available(),
-            "separatorConfigured": bool(setting("separator_cmd", SEPARATOR_CMD).strip()),
-            "separatorCmd": setting("separator_cmd", SEPARATOR_CMD),
-            "separatorGpuCmd": setting("separator_gpu_cmd", SEPARATOR_GPU_CMD),
-            "separatorCpuCmd": setting("separator_cpu_cmd", SEPARATOR_CPU_CMD),
-            "parseAccelerator": setting("parse_accelerator", PARSE_ACCELERATOR),
             "parsePaused": setting_bool("parse_paused", PARSE_PAUSED),
             "autoParseOnScan": setting_bool("auto_parse_on_scan", AUTO_PARSE_ON_SCAN),
-            "allowFfmpegFallback": setting_bool("allow_ffmpeg_fallback", ALLOW_FFMPEG_FALLBACK),
             "demucsPipPackage": setting("demucs_pip_package", DEMUCS_PIP_PACKAGE),
             "pipIndexUrl": setting("pip_index_url", PIP_INDEX_URL),
             "pipExtraArgs": setting("pip_extra_args", PIP_EXTRA_ARGS),

@@ -479,56 +479,15 @@
             <h3>文件命名规则</h3>
             <div class="sub" style="line-height:1.9;margin-top:8px">
               歌名-歌手-mv.mp4<br>
-              歌名-歌手-伴奏.mp3<br>
-              歌名-歌手-人声.mp3<br>
+              歌名-歌手-伴奏.mp3 / wav<br>
+              歌名-歌手-人声.mp3 / wav<br>
               原始 MV 先放入待解析目录，解析完成后成品写入已解析目录。
             </div>
           </div>
           <div class="card">
             <h3>解析配置</h3>
             <div class="sub" id="parseConfigText" style="line-height:1.9;margin-top:8px">-</div>
-            <div class="field">
-              <label>ffmpeg 路径</label>
-              <input id="ffmpegBinInput" placeholder="ffmpeg">
-            </div>
-            <div class="field">
-              <label>分离引擎</label>
-              <select id="parseEngineInput">
-                <option value="auto">自动：命令优先，其次 Demucs</option>
-                <option value="demucs">只用 Demucs</option>
-                <option value="command">只用外部分离命令</option>
-                <option value="ffmpeg">ffmpeg轻量声道方案</option>
-              </select>
-            </div>
-            <div class="field">
-              <label>加速优先级</label>
-              <select id="parseAcceleratorInput">
-                <option value="auto">自动：优先GPU，失败转CPU</option>
-                <option value="gpu">只尝试GPU</option>
-                <option value="cpu">只尝试CPU</option>
-              </select>
-            </div>
-            <div class="field">
-              <label>轻量解析模式</label>
-              <select id="parseModeInput">
-                <option value="center">声道解析：生成伴奏和人声</option>
-                <option value="extract">只提取音轨为伴奏</option>
-              </select>
-            </div>
-            <div class="field">
-              <label>GPU分离命令</label>
-              <input id="separatorGpuCmdInput" placeholder='优先执行，可用 {input} {accompaniment} {vocals} {accel}'>
-            </div>
-            <div class="field">
-              <label>CPU分离命令</label>
-              <input id="separatorCpuCmdInput" placeholder='GPU失败后执行，可用 {input} {accompaniment} {vocals}'>
-            </div>
-            <div class="field">
-              <label>外部分离命令</label>
-              <input id="separatorCmdInput" placeholder='例如: demucs ... "{input}" ...'>
-            </div>
             <label style="margin-top:14px"><input id="autoParseOnScanInput" type="checkbox"> 扫描后自动加入解析任务</label>
-            <label style="margin-top:10px"><input id="allowFfmpegFallbackInput" type="checkbox"> 允许 ffmpeg 轻量兜底</label>
             <div class="field">
               <label>Demucs安装包</label>
               <input id="demucsPipPackageInput" placeholder="demucs==4.0.1">
@@ -699,25 +658,14 @@
         const d = json.data;
         const accelerators = (d.accelerators || []).map(item => item.name).join('、') || '未检测到';
         $('parseConfigText').innerHTML =
-          '引擎：' + escapeHtml(d.parseEngine || '-') + '<br>' +
-          '轻量模式：' + escapeHtml(d.parseMode || '-') + '<br>' +
+          '引擎：Demucs<br>' +
           '队列：' + escapeHtml(d.parsePaused ? '暂停' : '运行') + '<br>' +
-          'ffmpeg：' + escapeHtml(d.ffmpegAvailable ? '可用' : '不可用') + '<br>' +
           'Demucs：' + escapeHtml(d.demucsAvailable ? '可用' : '未安装') + '<br>' +
-          'GPU检测：' + escapeHtml(accelerators) + '<br>' +
-          '外部分离命令：' + escapeHtml(d.separatorConfigured ? '已配置' : '未配置') + '<br>' +
-          'ffmpeg兜底：' + escapeHtml(d.allowFfmpegFallback ? '允许' : '关闭');
+          '加速检测：' + escapeHtml(accelerators) + '<br>' +
+          '输出格式：WAV';
         $('pendingDirInput').value = d.pendingDir || '';
         $('parsedDirInput').value = d.parsedDir || d.mediaDir || '';
-        $('ffmpegBinInput').value = d.ffmpegBin || 'ffmpeg';
-        $('parseEngineInput').value = d.parseEngine || 'auto';
-        $('parseModeInput').value = d.parseMode === 'extract' ? 'extract' : 'center';
-        $('parseAcceleratorInput').value = d.parseAccelerator || 'auto';
-        $('separatorGpuCmdInput').value = d.separatorGpuCmd || '';
-        $('separatorCpuCmdInput').value = d.separatorCpuCmd || '';
-        $('separatorCmdInput').value = d.separatorCmd || '';
         $('autoParseOnScanInput').checked = d.autoParseOnScan !== false;
-        $('allowFfmpegFallbackInput').checked = d.allowFfmpegFallback === true;
         $('demucsPipPackageInput').value = d.demucsPipPackage || 'demucs==4.0.1';
         $('pipIndexUrlInput').value = d.pipIndexUrl || 'https://pypi.tuna.tsinghua.edu.cn/simple';
         $('pipExtraArgsInput').value = d.pipExtraArgs || '';
@@ -736,7 +684,6 @@
         $('separatorStatusText').innerHTML =
           'Python：' + escapeHtml((d.pythonVersion || '-') + ' / ' + (d.pythonExecutable || '-')) + '<br>' +
           'pip：' + escapeHtml(d.pipAvailable ? '可用' : '不可用') + '<br>' +
-          'ffmpeg：' + escapeHtml(d.ffmpegAvailable ? '可用' : '不可用') + '<br>' +
           'Demucs：' + escapeHtml(d.demucsAvailable ? '已安装' : '未安装') + '<br>' +
           '加速：' + escapeHtml(accelerators) + '<br>' +
           '模型缓存：' + escapeHtml(d.torchHome || '-') + '<br>' +
@@ -774,15 +721,7 @@
         await api('/api/settings', {
           method: 'POST',
           body: JSON.stringify({
-            ffmpegBin: $('ffmpegBinInput').value,
-            parseEngine: $('parseEngineInput').value,
-            parseMode: $('parseModeInput').value,
-            parseAccelerator: $('parseAcceleratorInput').value,
-            separatorGpuCmd: $('separatorGpuCmdInput').value,
-            separatorCpuCmd: $('separatorCpuCmdInput').value,
-            separatorCmd: $('separatorCmdInput').value,
             autoParseOnScan: $('autoParseOnScanInput').checked,
-            allowFfmpegFallback: $('allowFfmpegFallbackInput').checked,
             demucsPipPackage: $('demucsPipPackageInput').value,
             pipIndexUrl: $('pipIndexUrlInput').value,
             pipExtraArgs: $('pipExtraArgsInput').value
